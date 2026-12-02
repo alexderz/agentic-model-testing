@@ -164,10 +164,11 @@ automatic: the showcase maze passes and reproduces from its seed; ten unseen
 seeds, each in its own container with no network, give ten different passing
 mazes; and an extra-credit route of at least 320 cells with at least 6 floor
 changes. Two marks are judged by hand: whether the maze is worth walking, and
-whether the agent's notes are honest. Only two Tiel Coder pilot runs have been
-graded (2026-10-15; not scored): the first left no generator at the cap, the
-second passed both the showcase and the ten unseen seeds. The full matrix has not
-produced graded results yet.
+whether the agent's notes are honest. Tiel Coder's two pilot runs came first
+(2026-10-15; not scored): the first left no generator at the cap, the second
+passed both the showcase and the ten unseen seeds. Graded runs since then include
+the first perfect labyrinth, ten of ten marks in 23 minutes by a Qwen3.8
+Flash-Next tune; the table is `oneshots/labyrinth/`.
 
 ### Test 8: the pagoda and the orrery as agent tasks
 
