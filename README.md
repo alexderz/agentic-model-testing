@@ -38,8 +38,8 @@ pointer, and new work lands here.
   (`harness/suites/prompt-test5-orrery.txt`, `harness/suites/prompt-test6-pagoda.txt`), rendered
   offline and graded on a five-part rubric (`harness/suites/test5/README.md`,
   `harness/suites/test6/README.md`). Frames and grades: `oneshots/orrery/` and `oneshots/pagoda/`.
-- **Test 7**: a seeded generator for a three-floor labyrinth, checked on unseen seeds. Only pilot
-  runs are graded so far.
+- **Test 7**: a seeded generator for a three-floor labyrinth, checked on unseen seeds. Frames and
+  grades: `oneshots/labyrinth/`.
 - **Test 8**: the same two prompts as tests 5 and 6, given to an agent with a locked-down browser
   that can see its own page and a 2 hour cap. The agent's final page, its rendered frames and the
   grades are in `oneshots/agent-pagoda/` and `oneshots/agent-orrery/`; the transcripts and work
