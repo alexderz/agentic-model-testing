@@ -1,9 +1,10 @@
 # Agentic model testing
 
-Which open-weight models can do real agent work on one local GPU, how fast, and with what
+Which open-weight models can do real agent work on local workstation GPUs, how fast, and with what
 settings. This repository holds the test harness, the written reports and the one-shot
-creative tests of a long-running model bake-off on a single lab box: one NVIDIA
-RTX 3090 (24 GB) with 125 GB of system RAM, serving one model at a time through llama-swap.
+creative tests of a long-running model bake-off on one lab box: an NVIDIA RTX 3090 (24 GB)
+and a Tesla V100 (32 GB) with 125 GB of system RAM, routed by llama-swap's independent
+per-GPU pools (an always-warm daily driver on the V100 alongside benchmarking on the RTX 3090).
 
 The work started in the `agentic-toolbox` repository from the same owner, under
 `docs/model-research/`. Those notes now live in
