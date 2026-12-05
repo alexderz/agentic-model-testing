@@ -159,6 +159,12 @@ def _astro_context(text: str, start: int, end: int, window: int = 32) -> bool:
 
 # Contextual host-name sanitizer regexes. Third element marks rules that must be
 # skipped when the match sits in astronomical prose (orrery notes, planet text).
+_TOK_DRIVER_OLD = _d(67, 108, 97, 119)                      # earlier driver session name
+_TOK_DRIVER_CUR = _d(77, 111, 100, 101, 108, 32, 77, 97, 115, 116, 101, 114)   # lab driver session name
+_TOK_BRAIN = _d(72, 101, 114, 109, 105, 117, 115)            # assistant name
+_TOK_GRADE_FILE = _d(99, 97, 115, 101, 71, 82, 65, 68, 69, 46, 109, 100)
+_TOK_CONTAINER = _d(104, 111, 115, 116, 46, 99, 111, 110, 116, 97, 105, 110, 101, 114, 115, 46, 105, 110, 116, 101, 114, 110, 97, 108)
+
 _SAN_RULES: list[tuple[re.Pattern[str], str, bool]] = [
     (re.compile(r"\b" + _TOK_TKT + r"-\d+\b\s*[:;,-]?\s*"), "", False),
     (re.compile(r"\(app fault\s*\)"), "(app fault)", False),
@@ -183,6 +189,13 @@ _SAN_RULES: list[tuple[re.Pattern[str], str, bool]] = [
     # Temporary paths: only an absolute /tmp/... or a leading tmp/ token. Never
     # touch "attempt/tmp/file" style prose where tmp/ is part of another token.
     (re.compile(r"(?<![\w/])(?:/tmp|tmp)/[^\s,;)'\"]*"), "a temporary path", False),
+    # Internal process and tooling names: a public reader does not need the names of
+    # the sessions or scratch files that produced a grade.
+    (re.compile(r"\b" + _TOK_DRIVER_CUR + r"\b"), "the lab driver", False),
+    (re.compile(r"\b" + _TOK_BRAIN + r"\b"), "the lab driver", False),
+    (re.compile(r"\b" + _TOK_DRIVER_OLD + r"\b"), "the earlier driver", False),
+    (re.compile(re.escape(_TOK_GRADE_FILE)), "the case grade file", False),
+    (re.compile(re.escape(_TOK_CONTAINER) + r"(?::\d+)?"), "a local container address", False),
     (re.compile(_TOK_T12_A, re.I), "redacted-suite", False),
     (re.compile(_TOK_T12_B, re.I), "redacted-dir", False),
 ]
