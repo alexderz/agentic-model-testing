@@ -148,10 +148,12 @@ export function speedLadder(rows, store, { rateKind = 'agent-run', limit = 30, o
         el('small', {}, `${suiteTag}${r.sub_suite ? '·' + r.sub_suite : ''}`)),
       el('span', { class: 'track' }, bar),
       el('span', { class: 'metrics-col' },
-        el('span', { class: `verdict-text ${meta.cls}` }, meta.label),
-        el('span', {}, `${meta.glyph} ${fmt(r.speed.tok_s, 1)}`),
-        el('span', { class: 'ttft' }, fmtTtft(r.speed.ttft_s)),
-        decodeFigure(r.speed))))
+        el('span', { class: 'line-1' },
+          el('span', { class: `verdict-text ${meta.cls}` }, `${meta.glyph} ${meta.label}`),
+          el('span', {}, ` · ${fmtTokS(r.speed.tok_s)}`)),
+        el('span', { class: 'line-2' },
+          el('span', { class: 'ttft' }, `TTFT ${fmtTtft(r.speed.ttft_s)}`),
+          decodeFigure(r.speed)))))
   });
   wrap.appendChild(list);
   if (!valid.length) wrap.appendChild(el('p', { class: 'empty' }, 'No speed measurements match these filters.'));
