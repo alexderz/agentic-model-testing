@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
-"""Build site/data/bakeoff.json, the one file the page reads, from data already in this repository:
+"""Build data-src/bakeoff.json, the legacy single-file snapshot (kept out of the deploy), from data in this repository:
 
   reports/dashboard/data.json      models, runs (tests 1 and 2), test 3, engine A/B speeds, timeline, events, picks
   oneshots/{orrery,pagoda}/grades.tsv and */frames/*.webp     one-shot grades; frames are copied to site/frames/
-  site/data/curated.json           hand-written: title, test catalogue, headline findings, links
-  site/data/history.json           mined from the private bake-off after the public dashboard (2026-10-07 on): timeline,
+  data-src/curated.json            hand-written: title, test catalogue, headline findings, links
+  data-src/history.json            mined from the private bake-off after the public dashboard (2026-10-07 on): timeline,
                                    findings, tests, runs, test 3, A/B rows, models, pick updates; merged over the above
   oneshots/agent-{pagoda,orrery}/  test 8 (the same two tasks done by an agent with a browser), same layout as one-shots
 
   python3 -I site/tools/build_data.py [--dashboard PATH]
 
 Rendered frames (webp) and the models' own pages (page.html, orrery.svg; byte for byte, opened only in a sandboxed
-iframe) are copied into site/frames/ and site/live/. The output then goes
-through a publication check: it fails on anything that looks like a private address, host path or account name.
+iframe) are copied into site/frames/ and site/live/. The output lands in data-src/ and is never published: the v2 site
+reads site/data/v2/*.json. The output then goes through a publication check: it fails on anything that looks like a
+private address, host path or account name.
 Stdlib only; deterministic for the same inputs.
 """
 import csv, glob, json, os, re, shutil, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SITE = os.path.join(ROOT, "site")
+SRC = os.path.join(ROOT, "data-src")
 dash = sys.argv[sys.argv.index("--dashboard") + 1] if "--dashboard" in sys.argv else os.path.join(ROOT, "reports/dashboard/data.json")
 D = json.load(open(dash))
-C = json.load(open(os.path.join(SITE, "data/curated.json")))
-H = json.load(open(os.path.join(SITE, "data/history.json")))
-# Engines and tuning deep dives, distilled from docs/model-research/{engines,tuning}.md (site/data/deep.json).
-DEEP = json.load(open(os.path.join(SITE, "data/deep.json")))
+C = json.load(open(os.path.join(SRC, "curated.json")))
+H = json.load(open(os.path.join(SRC, "history.json")))
+# Engines and tuning deep dives, distilled from docs/model-research/{engines,tuning}.md (data-src/deep.json).
+DEEP = json.load(open(os.path.join(SRC, "deep.json")))
 REPO = "https://github.com/alexderz/agentic-model-testing/blob/main/"
 for grp in ("engines", "tuning"):
     for e in DEEP.get(grp, []):
@@ -159,5 +161,5 @@ BAD = [r"(?i)saturn-", r"\bIris\b", r"lan\.example", r"vpn\.example", r"\b10\.\d
 hits = [(p, m.group(0)) for p in BAD for m in re.finditer(p, body)]
 if hits:
     sys.exit("publication check failed: " + "; ".join(f"{p} -> {h!r}" for p, h in hits[:20]))
-open(os.path.join(SITE, "data/bakeoff.json"), "w").write(body + "\n")
+open(os.path.join(SRC, "bakeoff.json"), "w").write(body + "\n")
 print(json.dumps(c))

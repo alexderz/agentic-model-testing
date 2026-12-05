@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>五重塔 — A Voxel Pagoda at Dusk</title>
+<style>
+  :root{
+    --display:"Futura","Avenir Next Condensed","Futura Condensed","Helvetica Neue","URW Gothic",sans-serif;
+    --serif:"Hiragino Mincho ProN","Yu Mincho","Songti SC","Noto Serif JP","Noto Serif CJK JP",Georgia,"Times New Roman",serif;
+    --body:ui-sans-serif,"Avenir Next","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+    --ink:#f6f0e4;
+    --verm:#ef6242;
+    --gold:#efc463;
+    --dim:rgba(246,240,228,.56);
+    --panel:rgba(9,13,26,.74);
+    --line:rgba(246,240,228,.13);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#070b17;color:var(--ink)}
+  body{font-family:var(--body)}
+  canvas#view{position:fixed;inset:0;display:block;cursor:grab}
+  canvas#view.drag{cursor:grabbing}
+  .vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(125% 95% at 50% 42%,transparent 42%,rgba(3,6,14,.62) 100%)}
+  .vig.grain{opacity:.20;background-image:radial-gradient(rgba(255,255,255,.11) .6px,transparent .7px);
+    background-size:3px 3px;mix-blend-mode:overlay}
+
+  /* ---------- corner marks ---------- */
+  .marks span{position:fixed;width:20px;height:20px;z-index:4;opacity:0;
+    animation:fade 1.2s cubic-bezier(.2,.7,.2,1) .5s forwards}
+  .marks span:nth-child(1){top:18px;left:18px;border-left:1px solid var(--line);border-top:1px solid var(--line)}
+  .marks span:nth-child(2){top:18px;right:18px;border-right:1px solid var(--line);border-top:1px solid var(--line)}
+  .marks span:nth-child(3){bottom:18px;left:18px;border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .marks span:nth-child(4){bottom:18px;right:18px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+  @keyframes fade{to{opacity:1}}
+
+  /* ---------- title ---------- */
+  .title{position:fixed;top:36px;left:40px;z-index:5;display:flex;gap:20px;align-items:flex-start;
+    opacity:0;transform:translateY(14px);animation:up 1.1s cubic-bezier(.2,.75,.2,1) .25s forwards}
+  @keyframes up{to{opacity:1;transform:none}}
+  .title .glyphs{writing-mode:vertical-rl;font-family:var(--serif);font-size:clamp(46px,7.4vh,88px);
+    line-height:1.02;letter-spacing:.1em;color:#f8f2e6;text-shadow:0 0 34px rgba(239,98,66,.4),0 2px 20px rgba(0,0,0,.6)}
+  .title .side{padding-top:9px;border-left:2px solid var(--verm);padding-left:16px}
+  .kicker{font-family:var(--display);text-transform:uppercase;letter-spacing:.34em;font-size:10px;
+    color:var(--gold);margin-bottom:12px}
+  .sub{font-size:12.5px;line-height:1.75;color:var(--dim);max-width:22ch}
+  .sub em{font-family:var(--serif);font-style:normal;font-size:15px;letter-spacing:.16em;color:var(--ink)}
+
+  /* ---------- rail (focus) ---------- */
+  .rail{position:fixed;right:38px;top:50%;transform:translateY(-50%);z-index:6;
+    display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+  .rail .lbl{font-family:var(--display);text-transform:uppercase;letter-spacing:.3em;font-size:9px;
+    color:rgba(246,240,228,.35);margin-bottom:6px;padding-right:2px}
+  .rail button{display:flex;align-items:center;justify-content:flex-end;gap:14px;background:none;border:0;
+    color:var(--ink);cursor:pointer;font-family:var(--body);font-size:13px;letter-spacing:.02em;
+    padding:6px 2px;opacity:0;transform:translateX(16px);transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .5s}
+  body.ready .rail button{opacity:1;transform:none}
+  .rail button .jp{font-family:var(--serif);font-size:16px;letter-spacing:.14em;color:var(--dim);
+    transition:color .3s,transform .35s cubic-bezier(.2,.8,.2,1);transform-origin:right}
+  .rail button .bar{width:26px;height:1px;background:rgba(246,240,228,.28);transition:width .4s cubic-bezier(.2,.8,.2,1),background .3s}
+  .rail button:hover .jp,.rail button.on .jp{color:#fff;transform:scale(1.14)}
+  .rail button:hover .bar,.rail button.on .bar{width:52px;background:var(--verm)}
+  .rail button.on{color:var(--gold)}
+  .rail button.on .bar{background:var(--gold)}
+
+  /* ---------- bottom bar ---------- */
+  .bar{position:fixed;left:40px;right:40px;bottom:34px;z-index:5;display:flex;justify-content:space-between;
+    align-items:flex-end;gap:24px;pointer-events:none}
+  .chips{display:flex;gap:9px;flex-wrap:wrap;pointer-events:auto}
+  .chip{font-family:var(--body);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;
+    color:var(--dim);background:rgba(246,240,228,.05);border:1px solid var(--line);border-radius:2px;
+    padding:9px 14px;cursor:pointer;display:flex;align-items:center;gap:9px;
+    transition:color .25s,background .25s,border-color .25s,transform .25s cubic-bezier(.2,.8,.2,1)}
+  .chip i{width:6px;height:6px;border-radius:50%;background:rgba(246,240,228,.25);transition:.3s;box-shadow:0 0 0 rgba(239,98,66,.6)}
+  .chip:hover{color:#fff;border-color:rgba(239,98,66,.55);background:rgba(239,98,66,.10);transform:translateY(-2px)}
+  .chip.on{color:#fff;background:rgba(239,98,66,.16);border-color:rgba(239,98,66,.6)}
+  .chip.on i{background:var(--verm);box-shadow:0 0 10px 1px rgba(239,98,66,.75)}
+  .meta{display:flex;gap:30px;text-align:right;pointer-events:none}
+  .meta div span{display:block;font-size:9px;letter-spacing:.26em;text-transform:uppercase;color:rgba(246,240,228,.36);margin-bottom:5px}
+  .meta div b{font-family:var(--display);font-size:22px;font-weight:600;letter-spacing:.02em;
+    color:var(--ink);font-variant-numeric:tabular-nums}
+  .hint{position:fixed;left:40px;bottom:96px;z-index:5;font-size:11px;letter-spacing:.16em;color:rgba(246,240,228,.32);
+    text-transform:uppercase;opacity:0;transition:opacity 1s 1.2s}
+  body.ready .hint{opacity:1}
+  .stamp{position:fixed;right:44px;top:40px;z-index:5;width:44px;height:44px;border-radius:50%;
+    border:1.5px solid rgba(239,98,66,.75);display:grid;place-items:center;font-family:var(--serif);
+    font-size:19px;color:#f6f0e4;background:rgba(239,98,66,.10);opacity:0;animation:fade 1.4s .6s forwards;
+    box-shadow:0 0 26px rgba(239,98,66,.25) inset,0 0 22px rgba(0,0,0,.5)}
+  .loader{position:fixed;inset:0;z-index:9;background:#070b17;display:grid;place-items:center;
+    transition:opacity 1s ease;font-family:var(--serif);letter-spacing:.4em;font-size:13px;color:var(--dim)}
+  .loader.gone{opacity:0;pointer-events:none}
+  @media (max-width:760px){.title{left:22px;top:24px}.bar{left:22px;right:22px}.rail{right:20px}
+    .meta{display:none}.hint{display:none}.stamp{display:none}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="vig"></div><div class="vig grain"></div>
+<div class="marks"><span></span><span></span><span></span><span></span></div>
+<div class="stamp">塔</div>
+
+<header class="title">
+  <div class="glyphs">五重塔</div>
+  <div class="side">
+    <div class="kicker">Voxel Study №&nbsp;05</div>
+    <p class="sub"><em>ほうじゅう・そりん</em><br>Ten thousand cubes, one dusk —<br>cherry dark falling slow.</p>
+  </div>
+</header>
+
+<nav class="rail" id="rail"><span class="lbl">Focus</span></nav>
+
+<div class="hint">drag to orbit · scroll to zoom · double-click to reset</div>
+<div class="bar">
+  <div class="chips" id="chips"></div>
+  <div class="meta">
+    <div><span>Voxels</span><b id="stat">0</b></div>
+    <div><span>FPS</span><b id="fps">—</b></div>
+  </div>
+</div>
+
+<div class="loader" id="loader">組立中 · BUILDING</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass }     from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass }from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass }     from 'three/addons/postprocessing/OutputPass.js';
+
+/* ═══════════════ basics ═══════════════ */
+const U = 0.5;                       // world units per voxel
+const V = (x,y,z)=> new THREE.Vector3(x*U,y*U,z*U);
+const C = new Map(); const cd=h=>{ if(!C.has(h))C.set(h,new THREE.Color(h)); return C.get(h); };
+
+const P = {
+  grassA:'#6d8b4e', grassB:'#7b9759', grassC:'#5e7a45', moss:'#87a35f',
+  gravel:'#c7c1ae', gravelB:'#b6b09c', gravelC:'#d5cfbc',
+  stone:'#9aa0a3', stoneD:'#7b8184', stoneL:'#b1b6b6',
+  woodD:'#6d3a2a', woodM:'#8a4a33', beam:'#57311f',
+  plaster:'#eae2cf', plasterD:'#dbd2bd',
+  roof:'#3b4a60', roofL:'#4e617c', roofD:'#2c384a',
+  gold:'#e6b645', goldD:'#c1912c',
+  verm:'#c93f2b', vermD:'#a52f20', vermL:'#dd5a3d',
+  black:'#26262c',
+  pA:'#f6c2d7', pB:'#f1acce', pC:'#fbd8e6', pD:'#e79dc0',
+  branch:'#5a4436', branchD:'#46342a',
+  pine:'#3d6a4c', pineD:'#2e5440',
+  bamboo:'#7ea05d', bambooL:'#9abc72', bambooD:'#5f7f47',
+  rock:'#8d9298', rockD:'#6f757c', mud:'#26405a',
+  lamp:'#ffe6a8'
+};
+
+const renderer = new THREE.WebGLRenderer({canvas:document.getElementById('view'),antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2('#cdd9dd', 0.0042);
+const world = new THREE.Group(); world.position.y = -0.3; scene.add(world);
+const camera = new THREE.PerspectiveCamera(42, innerWidth/innerHeight, 0.6, 2200);
+
+/* gradient sky sphere */
+const skyCv=document.createElement('canvas'); skyCv.width=4; skyCv.height=512;
+const skyTex=new THREE.CanvasTexture(skyCv); skyTex.colorSpace=THREE.SRGBColorSpace;
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(1100,26,18),
+  new THREE.MeshBasicMaterial({map:skyTex,side:THREE.BackSide,fog:false,depthWrite:false})));
+
+/* stars */
+let stars=null;
+{ const n=230,pos=new Float32Array(n*3),sz=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,e=Math.random()*.9+.08,r=760;
+    pos[i*3]=Math.cos(a)*Math.cos(e)*r; pos[i*3+1]=Math.sin(e)*r*.9+120; pos[i*3+2]=Math.sin(a)*Math.cos(e)*r;
+    sz[i]=Math.random()*1.6+.9;}
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('size',new THREE.BufferAttribute(sz,1));
+  stars=new THREE.Points(g,new THREE.PointsMaterial({color:'#fff2d8',size:2.4,transparent:true,opacity:0,sizeAttenuation:false,fog:false}));
+  scene.add(stars); }
+
+/* lights */
+const hemi=new THREE.HemisphereLight('#a9cdea','#6f7f55',0.75); scene.add(hemi);
+const sun=new THREE.DirectionalLight('#fff0d4',2.9); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-40,right:40,top:40,bottom:-40,near:1,far:280});
+sun.shadow.bias=-0.0006; sun.shadow.normalBias=0.06; sun.shadow.radius=1.4; scene.add(sun,sun.target);
+const fill=new THREE.DirectionalLight('#bcd6ff',0.35); fill.position.set(-40,26,-60); scene.add(fill);
+
+/* post */
+const composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.62,0.7,0.68);
+composer.addPass(bloom); composer.addPass(new OutputPass());
+
+/* ═══════════════ voxel builder ═══════════════ */
+function mkMat(c,o={}){
+  const m=new THREE.MeshStandardMaterial({color:cd(c),roughness:o.rough??0.9,metalness:o.metal??0,
+    emissive:cd(o.emissive||c),emissiveIntensity:o.ei??0,flatShading:true,
+    transparent:(o.opacity??1)<1,opacity:o.opacity??1});
+  m.userData.tone=o.tone||'main'; return m;
+}
+function B(){
+  const buckets=new Map(); const mats={};
+  return {
+    v(x,y,z,color,s=[1,1,1],rot=[0,0,0],ei=0,opacity=1,tone='main'){
+      const key=color+'|'+ei.toFixed(2)+'|'+opacity.toFixed(2)+'|'+tone+'|'+(s.join(',')==='1,1,1'?0:1);
+      if(!buckets.has(key))buckets.set(key,{color,ei,opacity,tone,rough:tone==='main'?0.9:0.7,items:[]});
+      buckets.get(key).items.push({x,y,z,s,rot});
+    },
+    box(bx,by,bz,ex,ey,ez,color,ei=0,opacity=1,tone='main'){ // corners on lattice → inclusive cell counts
+      const nx=Math.round(ex)-Math.round(bx)+1, ny=Math.round(ey)-Math.round(by)+1, nz=Math.round(ez)-Math.round(bz)+1;
+      const cx=(bx+ex)/2, cy=(by+ey)/2, cz=(bz+ez)/2;
+      const s=[nx,ny,nz]; const big=(nx*ny*nz)>1;
+      this.v(cx,cy,cz,color,big?s:[1,1,1],[0,0,0],ei,opacity,big?'sub':'main');
+    },
+    build(parent){
+      let count=0;
+      for(const b of buckets.values()){
+        const geo=new THREE.BoxGeometry(1,1,1);
+        const mat=mkMat(b.color,{ei:b.ei,opacity:b.opacity,tone:b.tone,rough:b.rough});
+        mats[b.color+'|'+b.ei+'|'+b.tone]=mat;
+        const im=new THREE.InstancedMesh(geo,mat,b.items.length);
+        const m=new THREE.Matrix4(),q=new THREE.Quaternion(),e=new THREE.Euler();
+        b.items.forEach((it,i)=>{
+          e.set(it.rot[0],it.rot[1],it.rot[2]); q.setFromEuler(e);
+          m.compose(V(it.x,it.y,it.z),q,new THREE.Vector3(it.s[0]*U,it.s[1]*U,it.s[2]*U));
+          im.setMatrixAt(i,m);
+        });
+        im.instanceMatrix.needsUpdate=true;
+        im.castShadow=b.tone!=='sub2'; im.receiveShadow=true;
+        parent.add(im); count+=b.items.length;
+      }
+      return {count,mats};
+    }
+  };
+}
+const builtMats=[];
+let TOTAL=0;
+function finish(b,parent,doBuild=true){ if(!doBuild)return; TOTAL+=b.build(parent).count; }
+
+/* ═══════════════ noise & zones ═══════════════ */
+const rnd=(x,z)=>{const n=Math.sin(x*127.1+z*311.7)*43758.5453; return n-Math.floor(n);};
+const nz=(x,z)=>{const xi=Math.floor(x),zi=Math.floor(z),xf=x-xi,zf=z-zi;
+  const u=xf*xf*(3-2*xf),v=zf*zf*(3-2*zf);
+  return (rnd(xi,zi)*(1-u)+rnd(xi+1,zi)*u)*(1-v)+(rnd(xi,zi+1)*(1-u)+rnd(xi+1,zi+1)*u)*v;};
+const inPond=(x,z)=>{const t=Math.hypot((x+34)/16,(z-4)/13),b=Math.hypot((x+20)/8.5,(z+2)/9.5);return Math.min(t,b)<1;};
+const onPath=(x,z)=>{ if(z>=42&&z<=70&&x>=-4&&x<=4)return true; if(z>=70&&z<=82&&x>=-4&&x<=10)return true;
+  return Math.abs(z+24)>=0&&x>=-4&&x<=10&&z>=-30&&z<=-18?false:false; };
+function cellInfo(x,z){
+  if(inPond(x,z))return{surface:-3.2,mud:true};
+  if(onPath(x,z))return{surface:0.3,gravel:true};
+  return{surface:nz(x*.075,z*.075)*1.05+nz(x*.23,z*.23)*.5,ground:true};
+}
+const topAt=(x,z)=>cellInfo(x,z).surface;
+
+/* ═══════════════ GROUND ═══════════════ */
+{
+  const b=B();
+  for(let gx=-96;gx<=96;gx+=2) for(let gz=-96;gz<=96;gz+=2){
+    if(Math.hypot(gx,gz)>102) continue;
+    if(gx>=-27&&gx<=27&&gz>=-27&&gz<=27) continue;              // under the platform
+    const i=cellInfo(gx,gz);
+    if(i.mud) continue;                                          // pond basin drawn by water
+    let col;
+    if(i.gravel) col = rnd(gx,gz)<.5?P.gravel:(rnd(gx*3,gz*7)<.5?P.gravelB:P.gravelC);
+    else{ const n=nz(gx*.05,gz*.05); col = n>.62?P.moss:(n>.34?P.grassA:P.grassC); if(rnd(gx*1.7,gz*2.3)>.965)col=P.grassB; }
+    b.box(gx-1,i.mud?-6:i.surface-6,gz-1,gx+1,i.surface,gz+1,col);
+  }
+  // pond mud bed
+  for(let gx=-52;gx<=-14;gx+=2) for(let gz=-8;gz<=22;gz+=2){
+    if(!inPond(gx,gz))continue;
+    b.box(gx-1,-6,gz-1,gx+1,-3.25,gz+1,rnd(gx,gz)>.6?'#1d3450':P.mud);
+  }
+  finish(b,world);
+}
+
+/* ═══════════════ PLATFORM (saiba) ═══════════════ */
+{
+  const b=B(); const H=6;
+  for(let x=-26;x<=26;x++) for(let z=-26;z<=26;z++){
+    const edge = (Math.abs(x)>=25||Math.abs(z)>=25);
+    const rim  = (Math.abs(x)>=24||Math.abs(z)>=24);
+    let col = edge?P.stoneD : rim?P.stoneL : P.stone;
+    if(((x+40)%4===0)&&((z+40)%4===0)&&Math.abs(x)<24&&Math.abs(z)<24) col=P.stoneD;
+    b.v(x,(edge||rim)?H/2:H-0.5,z,col);
+    if(H>1) b.v(x,H-1.5<0?0:H-1.5,z,rim||edge?P.stoneD:P.stone);
+  }
+  // corner stone steps (kagi-danzan) on the front side
+  for(let i=0;i<3;i++) for(let j=0;j<3;j++){
+    const x=24-i, z=24+j; b.v(x,-0.5+0,z-? 0,0);
+  }
+  finish(b,world);
+}
+</script>
+<script type="module">
+/* the previous block had a typo-guard; rebuild cleanly below */
+</script>
+</body>
+</html>

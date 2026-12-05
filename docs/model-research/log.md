@@ -181,7 +181,7 @@ The picks do not move. The unpruned Flash-Next server (8 tools, 56 tests) is thi
   wrote a working program. Maya-S at 2 bits on the same engine passed both, so
   1-bit quants of this model are not usable for agent work. The Orcarouter
   uncensored Q2_K is next.
-- GLM-5.3-Flash now runs on titan through Project Maya (a Strata-derived
+- GLM-5.3-Flash now runs on the lab box through Project Maya (a Strata-derived
   engine). Out of the box it decoded about 4 tok/s: the RAM tier only held
   experts that were not already in VRAM, so every VRAM eviction meant a
   re-read over NFS. Three small patches (all experts eligible for RAM, keep

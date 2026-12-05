@@ -2,7 +2,7 @@
 
 Which open-weight models can do real agent work on one local GPU, how fast, and with what
 settings. This repository holds the test harness, the written reports and the one-shot
-creative tests of a long-running model bake-off on a single machine: **Titan**, one NVIDIA
+creative tests of a long-running model bake-off on a single lab box: one NVIDIA
 RTX 3090 (24 GB) with 125 GB of system RAM, serving one model at a time through llama-swap.
 
 The work started in the `agentic-toolbox` repository from the same owner, under
@@ -17,7 +17,8 @@ pointer, and new work lands here.
 | [`reports/`](reports/) | Written reports and method documents: test results, candidate and exclusion lists, and the bake-off dashboard (`reports/dashboard/`: a static HTML page and its `data.json`). |
 | [`oneshots/`](oneshots/README.md) | Test 5 (brass orrery, SVG) and test 6 (voxel pagoda, three.js) one-shot replies: the model-written source, rendered frames and grades. Unedited model output; the site plays it in a sandboxed frame (see the README). |
 | [`harness/`](harness/) | The harness: case runners (`run-case*.sh`, `run-matrix.sh`), graders and rubric (`grade-*.py`, `rubric.py`, `score-*.py`), the Home Assistant replay server and read-only proxy (`ha-replay.py`, `ha-readonly-proxy.py`, `ha-record.py`), the sandboxed eval box (`sandbox/`), test suites and prompts (`suites/`), entry and spec tooling (`tools/`, `engines/ENTRY-SPEC.md`, `engines/entry-specs/`), engine build and setup notes (`engines/`), and the harness's own tests (`tests/`). |
-| [`site/`](site/data/README.md) | The project site: a data-driven page that renders `site/data/bakeoff.json` (built by `site/tools/build_data.py`) and plays the one-shots in a sandboxed frame. Published to GitHub Pages from `main`. |
+| [`site/`](site/) | The project site: a static-JSON app that renders `site/data/v2/*.json` and plays the one-shots in a sandboxed frame. Published to GitHub Pages from `main` (the workflow publishes `site/` only). |
+| [`data-src/`](data-src/README.md) | Legacy single-file build inputs (`bakeoff.json`, `history.json`, `curated.json`, `deep.json`) kept outside the deploy on purpose. |
 | [`docs/model-research/`](docs/model-research/README.md) | Method, conclusions, per-model cards and the story test. Moved here from `agentic-toolbox`, which keeps only a pointer. |
 | [`docs/recipes/`](docs/recipes/inkling2-loop-to-maya/README.md) | Standalone local-serving recipes and converters (starting with converting rolled `inkling2_loop` GGUFs to Maya's `inkling2` layout). |
 
@@ -74,8 +75,8 @@ Every file here went through an automated publication gate (identifiers, credent
 data) and a manual read before it was committed. The gate itself is not published yet.
 
 The harness ran on a home network. Before publication, host addresses were replaced by RFC 5737
-documentation addresses (`192.0.2.0/24`; `192.0.2.62` is the GPU host), internal host names by
-`*.lan.example` and `*.vpn.example`, the account and home directory by `operator` and
+documentation addresses, internal host names by obvious placeholder domains,
+the account and home directory by `operator` and
 `/home/operator`, and names from the recorded Home Assistant install by consistent fakes.
 Placeholder tokens and passwords in the test 4 project and the sandbox demo were renamed to
 obvious placeholders or moved to environment variables (`DEMO_DB_PASSWORD`, `DATABASE_URL`,

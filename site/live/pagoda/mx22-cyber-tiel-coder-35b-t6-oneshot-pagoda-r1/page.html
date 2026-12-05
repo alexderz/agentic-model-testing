@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda Scene</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f0; }
+  #info {
+    position: fixed; left: 12px; bottom: 10px; color: #2b3a44;
+    font: 13px/1.3 system-ui, sans-serif; opacity: .75; pointer-events: none;
+  }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div id="info">Voxel Pagoda · three.js</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+/* ---------- renderer / scene ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbfe3f0);
+scene.fog = new THREE.Fog(0xbfe3f0, 70, 150);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500);
+
+/* ---------- voxel helpers (everything = cubes) ---------- */
+const mats = new Map();
+function getMat(hex, opts = {}) {
+  const key = JSON.stringify([hex, opts]);
+  if (!mats.has(key)) mats.set(key, new THREE.MeshStandardMaterial({ color: hex, ...opts }));
+  return mats.get(key);
+}
+const voxels = new Map(); // hex -> [{p, s}]
+function box(hex, x, y, z, sx = 1, sy = 1, sz = 1, opts = {}) {
+  if (!voxels.has(hex)) voxels.set(hex, []);
+  voxels.get(hex).push({ p: new THREE.Vector3(x, y, z), s: new THREE.Vector3(sx, sy, sz) });
+}
+function flushVoxels() {
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  for (const [hex, list] of voxels) {
+    const mesh = new THREE.InstancedMesh(g, getMat(hex), list.length);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      p.copy(v.p); q.identity(); s.copy(v.s);
+      m.compose(p, q, s);
+      mesh.setMatrixAt(i, m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh);
+  }
+}
+
+/* ---------- lighting ---------- */
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 0.65));
+scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+const sun = new THREE.DirectionalLight(0xfff4e0, 1.5);
+sun.position.set(35, 55, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 160;
+const d = 60;
+sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+sun.shadow.bias = -0.0006;
+sun.target.position.set(0, 0, 0);
+scene.add(sun);
+scene.add(sun.target);
+
+/* ---------- ground ---------- */
+box('#4f8a3f', 0, -0.25, 0, 140, 0.5, 140);
+box('#437a34', 0, -0.3, 0, 140, 0.4, 140);
+
+/* ---------- stone platform (two tiers) ---------- */
+const stone = { color: '#7c7c7e' };
+box('#7c7c7e', 0, 0.15, 0, 34, 0.3, 34);
+box('#6f6f71', 0, 0.45, 0, 30, 0.3, 30);
+
+/* ---------- five-story pagoda ---------- */
+function buildPagoda() {
+  const wood = '#9c6b45', darkWood = '#7a4f31', roof = '#2f2f34', red = '#b03327', door = '#33231a', gold = '#c9a227', jewel = '#ffdd55';
+  const stories = [
+    { w: 12.0, h: 3.6 },
+    { w: 10.4, h: 3.2 },
+    { w: 8.8,  h: 2.8 },
+    { w: 7.2,  h: 2.4 },
+    { w: 5.6,  h: 2.0 },
+  ];
+  const overhang = 2.0, thick = 0.7;
+  let y = 0.8; // top of platform upper tier
+  for (const st of stories) {
+    const w = st.w, h = st.h;
+    // walls
+    box(wood, 0, y + h / 2, 0, w, h, w);
+    // corner columns
+    const c = w / 2 - 0.4, col = 0.6;
+    box(red,  c, y + h / 2,  c, col, h, col);
+    box(red, -c, y + h / 2,  c, col, h, col);
+    box(red,  c, y + h / 2, -c, col, h, col);
+    box(red, -c, y + h / 2, -c, col, h, col);
+    // front door
+    box(door, 0, y + 0.5 + 1.4, w / 2 - 0.05, 2.0, 2.8, 0.3);
+    // eave / roof slab
+    const rw = w + 2 * overhang;
+    const roofY = y + h;
+    box(roof, 0, roofY + thick / 2, 0, rw, thick, rw);
+    // upturned corners
+    const cs = 1.3, cx = rw / 2 - cs / 2 - 0.2;
+    const uy = roofY + thick / 2 + 0.55;
+    box(roof,  cx, uy,  cx, cs, 0.9, cs);
+    box(roof, -cx, uy,  cx, cs, 0.9, cs);
+    box(roof,  cx, uy, -cx, cs, 0.9, cs);
+    box(roof, -cx, uy, -cx, cs, 0.9, cs);
+    box(roof,  cx, uy + 0.75,  cx, 0.6, 0.6, 0.6);
+    box(roof, -cx, uy + 0.75,  cx, 0.6, 0.6, 0.6);
+    box(roof,  cx, uy + 0.75, -cx, 0.6, 0.6, 0.6);
+    box(roof, -cx, uy + 0.75, -cx, 0.6, 0.6, 0.6);
+    y = roofY + thick;
+  }
+  // spire (sorin)
+  const base = y;
+  box(gold, 0, base + 4.5, 0, 0.5, 9, 0.5);
+  for (let i = 0; i < 6; i++) {
+    const ry = base + 0.8 + i * 1.3;
+    const r = 1.4 - i * 0.16;
+    box(gold, 0, ry, 0, Math.max(r, 0.4), 0.28, Math.max(r, 0.4));
+  }
+  box(jewel, 0, base + 9.8, 0, 1.0, 1.0, 1.0);
+  box(jewel, 0, base + 10.7, 0, 0.5, 0.7, 0.5);
+}
+buildPagoda();
+
+/* ---------- cherry blossom trees ---------- */
+const blossomCols = ['#f7b7c4', '#f9d0d9', '#ffdde3', '#fff0f4'];
+function buildTree(x, z, s = 1) {
+  const trunk = '#5a3d26';
+  let y = 0.8, ox = 0, oz = 0;
+  const seg = 3, th = 5 * s;
+  for (let i = 0; i < seg; i++) {
+    const sh = th / seg;
+    box(trunk, x + ox, y + sh / 2, z + oz, 0.8 * s, sh, 0.8 * s);
+    y += sh;
+    ox += (i % 2 ? 0.35 : -0.35) * s;
+    oz += 0.25 * s;
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i / 4 * Math.PI * 2;
+    const bl = 2.4 * s;
+    box(trunk, x + Math.cos(a) * bl / 2, y - 0.4, z + Math.sin(a) * bl / 2, 0.35 * s, 0.35 * s, bl);
+  }
+  const R = 3.1 * s;
+  for (let i = 0; i < 80; i++) {
+    const u = Math.random() * 2 - 1;
+    const t = Math.random() * Math.PI * 2;
+    const r = R * Math.cbrt(Math.random());
+    const px = x + r * Math.cos(t) * Math.sqrt(Math.max(0, 1 - u * u));
+    const pz = z + r * Math.sin(t) * Math.sqrt(Math.max(0, 1 - u * u));
+    const py = y + r * u + (Math.random() - 0.5) * 0.6;
+    const col = blossomCols[(Math.random() * blossomCols.length) | 0];
+    box(col, px, py, pz, 0.7 * s, 0.7 * s, 0.7 * s);
+  }
+}
+buildTree(-13, 8, 1.1);
+buildTree(12, 11, 0.9);
+buildTree(-9, -11, 1.0);
+
+/* ---------- pond ---------- */
+const water = getMat('#3a8fb5', { transparent: true, opacity: 0.82, roughness: 0.2, metalness: 0.1 });
+function buildPond(cx, cz, R) {
+  for (let x = -R; x <= R; x++) {
+    for (let z = -R; z <= R; z++) {
+      const dist = Math.sqrt(x * x + z * z);
+      if (dist <= R) {
+        if (dist > R - 1.05) box('#6e6e6e', cx + x, 0.45, cz + z, 1, 0.5, 1);
+        else box('#3a8fb5', cx + x, 0.2, cz + z, 1, 0.3, 1, { mat: water });
+      }
+    }
+  }
+}
+buildPond(-13, -10, 5);
+
+/* ---------- red torii gate ---------- */
+function buildTorii(x, z) {
+  const red = '#d13b2b', dark = '#8f2419';
+  const h = 9, gap = 6;
+  box(red, x - gap / 2, 0.5 + h / 2, z, 0.75, h, 0.75);
+  box(red, x + gap / 2, 0.5 + h / 2, z, 0.75, h, 0.75);
+  box(dark, x, 0.5 + h - 1.1, z, gap + 0.6, 0.6, 0.6);
+  box(dark, x, 0.5 + h, z, gap + 1.6, 0.7, 0.85);
+  const top = 0.5 + h + 0.9;
+  box(red, x, top, z, gap + 2.6, 0.55, 1.0);
+  box(red, x - gap / 2 - 0.9, top + 0.55, z, 1.0, 0.7, 1.0);
+  box(red, x + gap / 2 + 0.9, top + 0.55, z, 1.0, 0.7, 1.0);
+}
+buildTorii(0, 17);
+
+/* ---------- stone lanterns ---------- */
+function buildLantern(x, z) {
+  const s = '#7a7a7a', dark = '#6a6a6a', glow = '#e8c86a';
+  box(s, x, 0.15, z, 1.4, 0.3, 1.4);
+  box(s, x, 0.5 + 0.9, z, 0.5, 1.4, 0.5);
+  box(s, x, 0.5 + 2.0, z, 1.0, 0.35, 1.0);
+  box(glow, x, 0.5 + 2.45, z, 0.7, 0.8, 0.7);
+  box(dark, x, 0.5 + 3.15, z, 1.2, 0.4, 1.2);
+  box(dark, x, 0.5 + 3.65, z, 0.4, 0.5, 0.4);
+}
+buildLantern(-4, 12);
+buildLantern(4, 12);
+
+/* ---------- stone path from torii to pagoda ---------- */
+for (let z = 8; z <= 15; z++) {
+  for (let x = -1; x <= 1; x++) {
+    box('#8a8a8a', x + (Math.random() * 0.3), 0.06, z + (Math.random() * 0.3), 0.9, 0.12, 0.9);
+  }
+}
+
+flushVoxels();
+
+/* ---------- drifting blossom petals ---------- */
+const petalGeo = new THREE.PlaneGeometry(0.32, 0.22);
+const petalMat = new THREE.MeshStandardMaterial({ color: 0xf7b7c4, side: THREE.DoubleSide, transparent: true, opacity: 0.92, roughness: 0.8 });
+const petals = [];
+for (let i = 0; i < 90; i++) {
+  const p = new THREE.Mesh(petalGeo, petalMat);
+  p.position.set((Math.random() - 0.5) * 46, Math.random() * 24 + 3, (Math.random() - 0.5) * 46);
+  p.userData = {
+    vy: 0.4 + Math.random() * 0.6,
+    phase: Math.random() * Math.PI * 2,
+    sway: 0.5 + Math.random() * 1.2,
+    rx: Math.random() * Math.PI,
+    spin: (Math.random() - 0.5) * 2,
+  };
+  p.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+  scene.add(p);
+  petals.push(p);
+}
+
+/* ---------- animate ---------- */
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  const angle = t * 0.12;
+  camera.position.set(Math.cos(angle) * 46, 17, Math.sin(angle) * 46);
+  camera.lookAt(0, 6, 0);
+
+  for (const p of petals) {
+    const u = p.userData;
+    p.position.y -= u.vy * dt;
+    p.position.x += Math.sin(t * u.sway + u.phase) * 0.012;
+    p.position.z += Math.cos(t * u.sway * 0.8 + u.phase) * 0.012;
+    p.rotation.x += u.spin * dt;
+    p.rotation.y += u.spin * 0.7 * dt;
+    if (p.position.y < 0.2) {
+      p.position.y = 22 + Math.random() * 6;
+      p.position.x = (Math.random() - 0.5) * 46;
+      p.position.z = (Math.random() - 0.5) * 46;
+    }
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

@@ -5,7 +5,7 @@ local machine, how fast they run, and with what settings. It covers every
 model we tested, every model we dropped, and every model we checked and
 found does not fit, so nobody researches the same model twice.
 
-The machine is **Titan**: one NVIDIA RTX 3090 (24 GB), 125 GB of system
+The machine is **our GPU box**: one NVIDIA RTX 3090 (24 GB), 125 GB of system
 RAM, models served one at a time through llama-swap. For the full setup,
 see [Method](method.md).
 

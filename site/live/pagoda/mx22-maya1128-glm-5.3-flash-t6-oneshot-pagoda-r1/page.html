@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  canvas { display: block; }
+  #hint {
+    position: fixed; left: 18px; bottom: 14px; pointer-events: none;
+    font-family: Georgia, "Times New Roman", serif; font-size: 13px;
+    color: rgba(255,255,255,.85); text-shadow: 0 1px 3px rgba(60,80,90,.45);
+    letter-spacing: .06em;
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hint">五重塔 &mdash; drag to look around, scroll to zoom</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ============ renderer / scene ============ */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const SKY = 0xdceef4;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 105, 200);
+
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 1, 400);
+camera.position.set(48, 28, 40);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 10, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.7;
+controls.minDistance = 22;
+controls.maxDistance = 100;
+controls.maxPolarAngle = 1.48;
+let resumeTimer;
+controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(resumeTimer); });
+controls.addEventListener('end',   () => { resumeTimer = setTimeout(() => controls.autoRotate = true, 3000); });
+
+/* ============ lighting ============ */
+const hemi = new THREE.HemisphereLight(0xeaf6ff, 0x9db27f, 0.85);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xfff1d9, 2.1);
+sun.position.set(45, 75, 28);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 20;
+sun.shadow.camera.far = 220;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -52;
+sun.shadow.camera.right = sun.shadow.camera.top = 52;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.12;
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0xc4d9ff, 0.35);
+fill.position.set(-40, 30, -45);
+scene.add(fill);
+
+/* ============ voxel builder ============ */
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const dummy = new THREE.Object3D();
+const buckets = new Map();   // key "color|opacity" -> array of instance descriptors
+
+// x,y,z are CENTER coordinates, s* are per-axis scales
+function vox(x, y, z, color, sx = 1, sy = 1, sz = 1, op = 1) {
+  const key = color + '|' + op;
+  let list = buckets.get(key);
+  if (!list) buckets.set(key, list = []);
+  list.push([x, y, z, sx, sy, sz]);
+}
+// cell coords: cube occupies [x,x+1) x [y,y+1) x [z,z+1)
+function cell(x, y, z, color, sx = 1, sy = 1, sz = 1, op = 1) {
+  vox(x + 0.5, y + 0.5, z + 0.5, color, sx, sy, sz, op);
+}
+function fillCells(x0, x1, y0, y1, z0, z1, colorFn) {
+  for (let x = x0; x <= x1; x++)
+    for (let y = y0; y <= y1; y++)
+      for (let z = z0; z <= z1; z++) {
+        const c = colorFn(x, y, z);
+        if (c) cell(x, y, z, c);
+      }
+}
+// deterministic per-cell noise + palette pick
+const hash2 = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
+const jit = (pal, x, y, z) => pal[(hash2(x * 7.3 + y * 13.1, z * 17.9 + y * 5.7) * pal.length) | 0];
+
+/* ============ palette ============ */
+const P = {
+  grass: ['#7cb463', '#88bf6c', '#72aa59', '#84b96a'],
+  path:  ['#d9cba6', '#cfbf97', '#e3d7b3'],
+  stone: ['#a4adb5', '#99a2ab', '#aeb6be', '#8f98a1'],
+  dirt:  ['#8a6742', '#7d5d3b', '#96774f'],
+  rock:  ['#8d8d93', '#7f7f85'],
+  sand:  '#dcc997',
+  water: '#6cb9e6',
+  trunk: ['#6d4b33', '#5f4230', '#79553a'],
+  blossom: ['#f3b0cb', '#ee9fc0', '#f8cade', '#f6d8e7', '#e88cb4'],
+  red: '#c23a2c', redDark: '#982f26',
+  white: ['#f3eee3', '#ede8db', '#f8f4ea'],
+  tile: ['#3d4956', '#353f4b', '#454f5c', '#2d3741'],
+  gold: ['#e0aa3e', '#d89c33', '#eab64e'],
+  pole: '#54402d',
+  door: '#4b3627', windowC: '#39393f',
+  torii: '#d14534', toriiDark: '#a83428', cap: '#413d3c',
+  lantern: '#c3c8cd', warm: '#f7d77c',
+  lily: '#5f9d4f', koi: '#e8763a'
+};
+
+/* ============ ground island ============ */
+const HALF = 24;
+const PC = [-13, 5], PR = [5.6, 4.6];
+const pondV = (x, z) => {
+  const nx = (x - PC[0]) / PR[0], nz = (z - PC[1]) / PR[1];
+  return nx * nx + nz * nz;
+};
+const pondCells = [];
+for (let x = -HALF; x <= HALF; x++)
+  for (let z = -HALF; z <= HALF; z++) {
+    const v = pondV(x, z);
+    if (v < 1) { pondCells.push([x, z]); continue; }
+    const pal = v < 2.15 ? P.stone : (hash2(x, z) < 0.035 ? P.dirt : P.grass);
+    cell(x, -1, z, jit(pal, x, -1, z));
+  }
+// rocky underside -> the whole diorama floats like a carved voxel island
+for (const [x, z] of pondCells)
+  for (let y = -7; y <= -4; y++) {
+    const d = -y, margin = 2 * (d - 1);
+    if (Math.max(Math.abs(x), Math.abs(z)) > HALF - margin) continue;
+    if (hash2(x * 5.2 + y, z * 5.2 + y * 2.3) < 0.18 + 0.1 * (d - 4)) continue;
+    cell(x, y, z, jit(d >= 5 ? P.rock : P.sand, x, y, z));
+  }
+for (let x = -HALF; x <= HALF; x++)
+  for (let z = -HALF; z <= HALF; z++)
+    for (let y = -7; y <= -2; y++) {
+      const d = -y, margin = 2 * (d - 1);
+      if (Math.max(Math.abs(x), Math.abs(z)) > HALF - margin) continue;
+      if (hash2(x * 5.2 + y * 1.7, z * 5.2 + y * 2.3) < 0.1 + 0.1 * (d - 2)) continue;
+      cell(x, y, z, jit(d >= 5 ? P.rock : P.dirt, x, y, z));
+    }
+// path (south, leading to the torii)
+for (let x = -3; x <= 3; x++)
+  for (let z = 11; z <= HALF; z++)
+    if (pondV(x, z) >= 2.15) cell(x, -1, z, jit(P.path, x, -1, z));
+
+/* ============ stone platform + steps ============ */
+fillCells(-10, 10, 0, 1, -10, 10, (x, y, z) =>
+  (Math.max(Math.abs(x), Math.abs(z)) === 10 ? jit(P.stone, x, y, z) : jit(P.stone, x, y + 9, z)));
+fillCells(-3, 3, 0, 0, 11, 11, (x, y, z) => jit(P.stone, x, y, z));
+
+/* ============ pagoda ============ */
+const stories = [ { b:4, r:8, h:5 }, { b:4, r:7, h:4 }, { b:3, r:6, h:4 }, { b:2, r:5, h:3 }, { b:2, r:4, h:3 } ];
+let y = 2;
+for (let i = 0; i < 5; i++) {
+  const { b, r, h } = stories[i];
+  const y0 = y;
+  // body: white plaster with red frame (corner + mid columns, top/bottom beams)
+  fillCells(-b, b, y0, y0 + h - 1, -b, b, (x, yy, z) => {
+    const ax = Math.abs(x), az = Math.abs(z);
+    if (ax === b && az === b) return P.redDark;                              // corner post
+    if ((ax === b && z === 0) || (az === b && x === 0)) return P.red;        // mid pillar
+    if (yy === y0 || yy === y0 + h - 1) return jit(P.red, x, yy, z);         // beam rows
+    return jit(P.white, x, yy, z);                                           // plaster
+  });
+  if (i === 0) { cell(0, y0, b, P.door); cell(0, y0 + 1, b, P.door); cell(0, y0 + 2, b, P.door); }
+  else cell(0, y0 + 1, b, P.windowC);                                        // little shōmado window
+  const yTop = y0 + h;
+  // red bracket ring hanging just under the eave
+  const rh = r - 1;
+  for (let x = -rh; x <= rh; x++)
+    for (let z = -rh; z <= rh; z++)
+      if (Math.max(Math.abs(x), Math.abs(z)) === rh) cell(x, yTop - 1, z, jit(P.redDark, x, yTop - 1, z));
+  // roof: stepped layers, red fascia edge, upturned corners
+  const nb = i < 4 ? stories[i + 1].b : 0;
+  const layers = r - nb;
+  for (let k = 0; k < layers; k++) {
+    const hh = r - k, yy = yTop + k;
+    fillCells(-hh, hh, yy, yy, -hh, hh, (x, _, z) =>
+      (k === 0 && Math.max(Math.abs(x), Math.abs(z)) === hh ? P.redDark : jit(P.tile, x, yy, z)));
+    if (k === 0)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        cell(sx * (hh + 1), yy, sz * (hh + 1), P.redDark);                  // corner kicks outward
+        cell(sx * (hh + 1), yy + 1, sz * (hh + 1), P.redDark);              // ...and curls upward
+        cell(sx * hh, yy + 1, sz * (hh + 1), P.redDark);
+        cell(sx * (hh + 1), yy + 1, sz * hh, P.redDark);
+      }
+  }
+  y = yTop + layers;
+}
+// sōrin spire
+vox(0, y + 0.25, 0, P.pole, 2.0, 0.5, 2.0);            // rain lid
+for (let k = 1; k <= 5; k++) cell(0, y + k, 0, P.pole); // mast
+vox(0, y + 2.2, 0, P.gold[0], 2.3, 0.4, 2.3);          // three rings
+vox(0, y + 3.3, 0, P.gold[1], 2.1, 0.4, 2.1);
+vox(0, y + 4.4, 0, P.gold[2], 1.8, 0.4, 1.8);
+vox(0, y + 5.5, 0, P.gold[0], 1.1, 1.1, 1.1);          // orb
+vox(0, y + 6.3, 0, P.gold[1], 0.6, 0.6, 0.6);
+vox(0, y + 6.9, 0, P.gold[2], 0.3, 0.45, 0.3);         // tip
+
+/* ============ torii gate ============ */
+const TZ = 20;
+for (const gx of [-4, 4]) {
+  for (let yy = 0; yy <= 5; yy++) cell(gx, yy, TZ, P.torii);
+  vox(gx + 0.5, 0.25, TZ + 0.5, '#9aa3ab', 1.7, 0.5, 1.7);  // footing stone
+}
+fillCells(-5, 5, 4, 4, TZ, TZ, () => P.toriiDark);          // nuki beam
+fillCells(-5, 5, 5, 5, TZ, TZ, () => P.toriiDark);          // second beam
+fillCells(-5, 5, 6, 6, TZ, TZ, () => P.torii);              // kasagi, lower
+fillCells(-6, 6, 7, 7, TZ, TZ, () => P.torii);              // kasagi, upper overhang
+fillCells(-6, 6, 8, 8, TZ, TZ, () => P.cap);                // dark cap
+for (const s of [-1, 1]) { cell(s * 7, 7, TZ, P.torii); cell(s * 7, 8, TZ, P.cap); } // upturned tips
+
+/* ============ stone lanterns ============ */
+function lantern(cx, cz, baseY) {
+  vox(cx + 0.5, baseY + 0.3, cz + 0.5, P.lantern, 1.5, 0.6, 1.5);
+  vox(cx + 0.5, baseY + 1.1, cz + 0.5, P.lantern, 0.6, 1.6, 0.6);
+  vox(cx + 0.5, baseY + 2.4, cz + 0.5, P.warm, 1.3, 1.0, 1.3);
+  vox(cx + 0.5, baseY + 3.4, cz + 0.5, P.lantern, 1.9, 0.4, 1.9);
+  vox(cx + 0.5, baseY + 4.0, cz + 0.5, P.lantern, 0.7, 0.7, 0.7);
+}
+lantern(4, 12, 0); lantern(-6, 12, 0);
+lantern(7, 7, 2); lantern(-8, 7, 2);
+
+/* ============ cherry trees ============ */
+const canopies = [];   // petal spawn sources
+function tree(tx, tz, h, R) {
+  for (let yy = 0; yy < h; yy++) cell(tx, yy, tz, jit(P.trunk, tx, yy, tz));
+  cell(tx + 1, 0, tz, P.trunk[1]); cell(tx - 1, 0, tz, P.trunk[1]);  // root flare
+  for (let dx = -R - 1; dx <= R + 1; dx++)
+    for (let dy = -1; dy <= R; dy++)
+      for (let dz = -R - 1; dz <= R + 1; dz++) {
+        const d = dx * dx + dz * dz + (dy * 1.15) * (dy * 1.15);
+        const n = hash2(tx * 3 + dx + dy, tz * 3 + dz + dy) * 1.6;
+        if (d + n <= R * R) cell(tx + dx, h - 1 + dy, tz + dz, jit(P.blossom, tx + dx, h - 1 + dy, tz + dz));
+      }
+  canopies.push([tx, h + R * 0.55, tz, R]);
+}
+tree(-17, -7, 5, 3);
+tree(16, -13, 4, 3);
+tree(-20, 12, 4, 3);
+tree(10, 19, 4, 3);
+tree(20, 3, 5, 3);
+// little shrubs + rocks
+for (const [bx, bz] of [[-6, 17], [14, 9], [-4, -14], [7, -18], [-22, -2], [22, 14], [4, 22], [-18, 20]]) {
+  cell(bx, -1, bz, '#5c8f47', 1, 0.7, 1);
+  if (hash2(bx, bz) > 0.5) cell(bx, 0, bz, jit(P.blossom, bx, 0, bz), 0.7, 0.7, 0.7);
+}
+for (const [rx, rz, s] of [[-8, 1, 1.4], [-16, 9, 1.2], [12, -4, 1.1], [-6, 10, 0.9]]) {
+  cell(rx, -0.55, rz, jit(P.rock, rx, -1, rz), s, s * 0.7, s);
+}
+
+/* ============ pond: water, koi, lily pads ============ */
+for (const [x, z] of pondCells) {
+  cell(x, -2, z, P.water, 1, 1, 1, 0.72);
+  cell(x, -3, z, P.sand);
+}
+for (const [kx, kz] of [[-11, 4], [-15, 7], [-10, 8]]) vox(kx + 0.5, -1.7, kz + 0.5, P.koi, 0.9, 0.4, 1.4);
+for (const [lx, lz] of [[-14, 2], [-11, 8]]) vox(lx + 0.5, -1.0, lz + 0.5, P.lily, 0.9, 0.12, 0.9);
+
+/* ============ build instanced meshes ============ */
+for (const [key, list] of buckets) {
+  const [color, opStr] = key.split('|');
+  const op = parseFloat(opStr);
+  const mat = new THREE.MeshLambertMaterial({ color });
+  if (op < 1) { mat.transparent = true; mat.opacity = op; }
+  const mesh = new THREE.InstancedMesh(boxGeo, mat, list.length);
+  for (let i = 0; i < list.length; i++) {
+    const [x, yy, z, sx, sy, sz] = list[i];
+    dummy.position.set(x, yy, z);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  if (op < 1) { mesh.castShadow = false; mesh.receiveShadow = false; }
+  else { mesh.castShadow = true; mesh.receiveShadow = true; }
+  scene.add(mesh);
+}
+
+/* ============ drifting petals ============ */
+const petalGeo = new THREE.BoxGeometry(1, 1, 1);
+const petals = [];
+const PETAL_COUNT = 28;
+for (let i = 0; i < PETAL_COUNT; i++) {
+  const mat = new THREE.MeshLambertMaterial({ color: P.blossom[i % P.blossom.length] });
+  const m = new THREE.Mesh(petalGeo, mat);
+  m.scale.set(0.45, 0.07, 0.45);
+  m.castShadow = true;
+  const p = {
+    mesh: m, speed: 0.5 + Math.random() * 0.5, phase: Math.random() * Math.PI * 2,
+    swayF: 0.5 + Math.random() * 0.8, spinX: 0.6 + Math.random() * 1.6, spinZ: 0.4 + Math.random() * 1.4
+  };
+  resetPetal(p, true);
+  scene.add(m);
+  petals.push(p);
+}
+function resetPetal(p, anywhere) {
+  const c = canopies[(Math.random() * canopies.length) | 0];
+  const a = Math.random() * Math.PI * 2, r = Math.random() * c[3];
+  p.mesh.position.set(
+    c[0] + 0.5 + Math.cos(a) * r,
+    anywhere ? c[1] + Math.random() * 3 : c[1] + 1.5 + Math.random() * 2,
+    c[2] + 0.5 + Math.sin(a) * r
+  );
+  p.t = Math.random() * 10;
+}
+function updatePetals(dt, t) {
+  for (const p of petals) {
+    p.t += dt;
+    p.mesh.position.y -= p.speed * dt;
+    p.mesh.position.x += Math.sin(p.t * p.swayF + p.phase) * dt * 0.9;
+    p.mesh.position.z += Math.cos(p.t * p.swayF * 0.7 + p.phase) * dt * 0.6;
+    p.mesh.rotation.x += p.spinX * dt;
+    p.mesh.rotation.z += p.spinZ * dt;
+    if (p.mesh.position.y < -0.3 || p.t > 60) resetPetal(p, false);
+  }
+}
+
+/* ============ loop ============ */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  controls.update();
+  updatePetals(dt, clock.elapsedTime);
+  renderer.render(scene, camera);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

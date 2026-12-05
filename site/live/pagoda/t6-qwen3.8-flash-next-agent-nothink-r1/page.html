@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda — 五重塔</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Manrope:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#cfe0d8;font-family:'Manrope',system-ui,sans-serif;color:#fff}
+  canvas{display:block}
+  .ui{position:fixed;inset:0;z-index:5;pointer-events:none;padding:clamp(20px,4vw,46px);display:flex;flex-direction:column;justify-content:space-between}
+  .title{max-width:min(92%,560px)}
+  .kanji{font-family:'Shippori Mincho',serif;font-weight:700;font-size:clamp(3.4rem,11vw,7.2rem);line-height:.86;letter-spacing:.02em;text-shadow:0 6px 30px rgba(95,20,35,.4),0 2px 3px rgba(0,0,0,.2)}
+  .kanji span{color:#e7b0c4}
+  .sub{margin-top:.5rem;font-weight:600;letter-spacing:.4em;text-transform:uppercase;font-size:clamp(.72rem,1.5vw,.9rem);opacity:.92}
+  .desc{margin-top:1rem;font-weight:300;font-size:clamp(.85rem,1.7vw,1.02rem);line-height:1.6;max-width:44ch;text-shadow:0 2px 12px rgba(0,0,0,.3)}
+  .foot{display:flex;justify-content:space-between;align-items:flex-end;gap:16px}
+  .controls{display:inline-flex;gap:18px;font-size:.74rem;letter-spacing:.05em;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);padding:9px 15px;border-radius:999px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
+  .controls b{font-weight:600}
+  .credit{font-size:.72rem;letter-spacing:.08em;opacity:.85;text-align:right}
+  .grain{position:fixed;inset:0;z-index:4;pointer-events:none;mix-blend-mode:multiply;opacity:.1;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+  .vig{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(125% 95% at 50% 40%,transparent 58%,rgba(70,60,50,.22))}
+  #loader{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#cfe0d8;transition:opacity .9s ease}
+  #loader.hide{opacity:0}
+  #loader span{font-family:'Shippori Mincho',serif;font-size:1.4rem;color:#7a5560;letter-spacing:.3em;animation:pulse 1.4s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+</style>
+</head>
+<body>
+<div id="loader"><span>五重塔 …</span></div>
+<div class="ui">
+  <header class="title">
+    <div class="kanji">五重<span>塔</span></div>
+    <div class="sub">Voxel · 春の庭</div>
+    <p class="desc">A five-story pagoda stands over still water beneath the first cherry blossoms of spring — its upturned eaves and spire built entirely from cubes.</p>
+  </header>
+  <footer class="foot">
+    <div class="controls"><span><b>Drag</b> orbit</span><span><b>Scroll</b> zoom</span></div>
+    <div class="credit">three.js · WebGL<br>every cube hand-placed</div>
+  </footer>
+</div>
+<div class="vig"></div>
+<div class="grain"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ---------- helpers ---------- */
+const rand=(a,b)=>a+Math.random()*(b-a);
+function shade(hex,f){const c=new THREE.Color(hex);c.r*=f;c.g*=f;c.b*=f;return `#${c.getHexString()}`;}
+function makeSky(){
+  const c=document.createElement('canvas');c.width=16;c.height=256;const g=c.getContext('2d');
+  const gr=g.createLinearGradient(0,0,0,256);
+  gr.addColorStop(0,'#3f8fc4');gr.addColorStop(.42,'#9ccbe4');gr.addColorStop(.72,'#e8d6c2');gr.addColorStop(1,'#fbe6cf');
+  g.fillStyle=gr;g.fillRect(0,0,16,256);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+
+/* ---------- renderer / scene / camera ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=makeSky();
+scene.fog=new THREE.Fog('#e6d3c0',52,145);
+
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,0.1,600);
+camera.position.set(27,19,27);
+
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=0.05;
+controls.target.set(0,8,0);controls.minDistance=14;controls.maxDistance=64;
+controls.minPolarAngle=0.32;controls.maxPolarAngle=Math.PI*0.49;controls.autoRotateSpeed=0.55;
+
+/* ---------- materials & palette ---------- */
+const matCache=new Map();
+function M(hex,opts={}){const key=hex+'|'+(opts.transparent?'T':'')+ (opts.opacity||1);if(matCache.has(key))return matCache.get(key);
+  const m=new THREE.MeshStandardMaterial({color:hex,roughness:opts.rough??0.92,metalness:opts.metal??0,transparent:!!opts.transparent,opacity:opts.opacity??1});
+  if(opts.emissive){m.emissive=new THREE.Color(opts.emissive);m.emissiveIntensity=opts.ei??1;}
+  matCache.set(key,m);return m;}
+const boxGeo=new THREE.BoxGeometry(1,1,1);
+function addBox(parent,x,y,z,w,h,d,color,o={}){const mesh=new THREE.Mesh(boxGeo,M(color,o));mesh.position.set(x,y,z);mesh.scale.set(w,h,d);parent.add(mesh);if(o.shadows!==false){mesh.castShadow=true;mesh.receiveShadow=true;}return mesh;}
+
+const P={
+  groundTop:'#849a55',groundMid:'#7d9150',grass:'#6f8346',grass2:'#8ba05c',
+  stone:'#aeb0b5',stoneDark:'#8b8e93',stoneLight:'#c9cbd0',
+  wood:'#a8533c',woodDark:'#7d3a27',pillar:'#8f4531',beam:'#6f3323',door:'#3a231a',rail:'#b5643f',
+  roof:'#39404a',roofEdge:'#555e6c',ridge:'#dcae5a',
+  gold:'#e7bd52',goldDark:'#c39438',
+  torii:'#b02e1f',toriiDark:'#8c2317',toriiTop:'#7a1f16',toriiBase:'#3a3b40',
+  trunk:'#6d4a30',trunkDark:'#573a24',
+  blossomPink:'#f6aecb',blossomRose:'#ef90b6',blossomWhite:'#fce8ef',petal:'#ffb1c8',
+  lanternStone:'#9a9da2',lanternPaper:'#fff0d2',lanternGlow:'#ffcf8a',
+  water:'#3f7ea0',waterDeep:'#2f5f7e',koi:'#e97b46',koiWhite:'#f1efe9',leafDark:'#4c6b3a'
+};
+
+/* ---------- voxel builder with per-cube jitter ---------- */
+const group=new THREE.Group();scene.add(group);
+function addVoxel(parent,x,y,z,size,color,o={}){
+  const s=size*(o.jitter?1+(Math.random()*2-1)*o.jitter:1);
+  const mesh=new THREE.Mesh(boxGeo,M(color,o));
+  mesh.position.set(x,y,z);mesh.scale.set(s,s,s);parent.add(mesh);
+  if(o.shadows!==false){mesh.castShadow=true;mesh.receiveShadow=true;}
+  return mesh;
+}
+
+/* ---------- ground, pond & path ---------- */
+function buildGround(){
+  const g=new THREE.Group();group.add(g);const R=26;
+  for(let x=-R;x<=R;x++)for(let z=-R;z<=R;z++){
+    if(Math.hypot(x,z)>R)continue;
+    const h=(Math.sin(x*0.5)+Math.cos(z*0.45))*0.12;
+    addVoxel(g,x,h,z,1,Math.random()<0.18?P.grass2:P.groundTop,{jitter:0.06});
+  }
+}
+function buildPond(){
+  const g=new THREE.Group();group.add(g);const cx=9,cz=7,R=4.5;
+  for(let x=cx-R;x<=cx+R;x++)for(let z=cz-R;z<=cz+R;z++){
+    if(Math.hypot(x-cx,z-cz)>R)continue;
+    const depth=(Math.random()<0.6?-0.3:-0.15);
+    addVoxel(g,x,depth,z,1,Math.random()<0.5?P.water:P.waterDeep,{jitter:0.04,shadows:false});
+  }
+  for(let a=0;a<40;a++){const an=a/40*Math.PI*2;addVoxel(g,cx+Math.cos(an)*(R+0.3),0.15,cz+Math.sin(an)*(R+0.3),1,Math.random()<0.5?P.stone:P.stoneDark,{jitter:0.1});}
+  addVoxel(g,cx-2,0.4,cz-2,1,P.stoneLight);addVoxel(g,cx-2,0.4,cz+1,1,P.stone);addVoxel(g,cx+3,0.4,cz-1,1,P.stoneDark);
+}
+function buildPath(){
+  const g=new THREE.Group();group.add(g);
+  for(let i=0;i<12;i++){const z=-15+i*1.6,x=Math.sin(i*0.7)*1.3;addVoxel(g,x,0.14,z,1,Math.random()<0.5?P.stone:P.stoneLight,{jitter:0.1});}
+}
+
+/* ---------- stone platform & stairs ---------- */
+function buildPlatform(){
+  const g=new THREE.Group();group.add(g);const baseY=-0.3;
+  for(let x=-7;x<=7;x++)for(let z=-7;z<=7;z++){if(Math.abs(x)===7&&Math.abs(z)===7)continue;addVoxel(g,x,baseY,z,1,P.stone,{jitter:0.05});}
+  for(let x=-6;x<=6;x++)for(let z=-6;z<=6;z++){if(Math.abs(x)<3||Math.abs(z)<3)continue;if(Math.max(Math.abs(x),Math.abs(z))>6)continue;addVoxel(g,x,baseY+1,z,1,P.stone,{jitter:0.05});}
+  for(let x=-5;x<=5;x++)for(let z=-5;z<=5;z++){if(Math.max(Math.abs(x),Math.abs(z))>5)continue;addVoxel(g,x,baseY+2,z,1,P.stoneLight,{jitter:0.04});}
+  for(let s=0;s<3;s++)for(let x=-2;x<=2;x++){const w=s===0?5:s===1?4:3,half=(w-1)/2;for(let xx=Math.round(-half);xx<=Math.round(half);xx++)addVoxel(g,xx,baseY+3+s,s-2,1,P.stoneLight,{jitter:0.03});}
+  for(const sx of[-5,5])for(const sz of[-5,5]){addVoxel(g,sx,baseY+3,sz,1,P.stoneDark);addVoxel(g,sx,baseY+4,sz,1,P.stoneLight);}
+}
+
+/* ---------- pagoda ---------- */
+function buildPagoda(){
+  const g=new THREE.Group();group.add(g);const baseY=2.7;let y=baseY;
+  // plinth
+  for(let x=-4;x<=4;x++)for(let z=-4;z<=4;z++){if(Math.max(Math.abs(x),Math.abs(z))>4)continue;addVoxel(g,x,y,z,1,P.stoneLight,{jitter:0.03});}y+=1;
+  const levels=[{w:7,h:2},{w:6,h:2},{w:5,h:2},{w:4,h:2},{w:3,h:2}];
+  for(let i=0;i<levels.length;i++){const w=levels[i].w,h=levels[i].h;buildBody(g,y,w,h);y+=h;buildEave(g,y,w,i);y+=1;}
+  buildSpire(g,y,baseY);
+}
+function buildBody(g,y,w,h){
+  const half=(w-1)/2;
+  for(const cx of[-half,half])for(const cz of[-half,half]){for(let j=0;j<h;j++)addVoxel(g,cx,y+j,cz,1,P.pillar);}
+  for(let x=-half+1;x<=half-1;x++){addVoxel(g,x,y+h-1,-half,1,P.beam);addVoxel(g,x,y+h-1,half,1,P.beam);}
+  for(let z=-half+1;z<=half-1;z++){addVoxel(g,-half,y+h-1,z,1,P.beam);addVoxel(g,half,y+h-1,z,1,P.beam);}
+  if(w>=5){for(const cz of[-half,half])for(let x=-half+2;x<=half-2;x++)if(x%2===0)addVoxel(g,x,y+h-2,cz,1,P.rail);
+    for(const cx of[-half,half])for(let z=-half+2;z<=half-2;z++)if(z%2===0)addVoxel(g,cx,y+h-2,z,1,P.rail);}
+  addVoxel(g,0,y+h/2,-half,1,P.door,{shadows:false});
+}
+function buildEave(g,y,w,idx){
+  const over=4+Math.max(0,(w-3));const half=(over-1)/2;
+  for(let x=-half;x<=half;x++)for(let z=-half;z<=half;z++){if(Math.max(Math.abs(x),Math.abs(z))>half)continue;addVoxel(g,x,y,z,1,P.roof);}
+  for(const [sx,sz] of[[half,half],[half,-half],[-half,half],[-half,-half]]){const k=over>=7?2:1;for(let a=0;a<k;a++){addVoxel(g,sx-a,y+1,sz-a,1,P.roofEdge);addVoxel(g,sx-a,y+2,sz-a,1,P.roofEdge);}if(over>=9)addVoxel(g,sx-3,y+3,sz-3,1,P.ridge);}
+  if(idx%2===0)for(const [sx,sz] of[[half,half],[half,-half],[-half,half],[-half,-half]]){const k=over>=7?2:1;for(let a=0;a<k;a++)addVoxel(g,sx-a,y+3,sz-a,1,P.ridge);}
+}
+function buildSpire(g,y,baseY){
+  const gH=Math.max(4,(y-baseY)*0.5);const cx=-gH*0.28;
+  addVoxel(g,cx,y-0.5,0,2,1,P.goldDark,{shadows:false});addVoxel(g,cx+1,y-0.5,0,2,1,P.goldDark,{shadows:false});
+  for(let i=0;i<6;i++)addVoxel(g,cx,y+i*1.1,0,1,1,i%2?P.gold:P.goldDark);
+  addVoxel(g,cx,y+7,0,0.8,1.4,0.8,P.gold,{emissive:'#b98a35',ei:0.15});addVoxel(g,cx,y+8.2,0,0.5,0.6,0.5,P.gold);
+}
+
+/* ---------- torii gate ---------- */
+function buildTorii(){
+  const g=new THREE.Group();group.add(g);const z=-13;
+  for(const sx of[-4,4]){for(let h=0;h<6;h++)addVoxel(g,sx,h,z,1,P.torii);addVoxel(g,sx,-0.5,z,1.2,P.toriiBase);addVoxel(g,sx-0.6,0,z,1.2,P.stoneDark);}
+  addVoxel(g,0,4.9,z,9,1,P.torii);
+  addVoxel(g,0,6.3,z,8.5,1,P.toriiTop);addVoxel(g,0,7.3,z,7,1,P.toriiDark);
+  for(const sx of[-4,4])for(let a=0;a<3;a++)addVoxel(g,sx+(sx>0?1:-1)*(a+1),6.2-a*0.5,z,1,1,P.toriiTop);
+  addVoxel(g,0,7.9,z,0.8,1.4,0.8,P.goldDark,{shadows:false});addVoxel(g,0,5.4,z,1.3,1,1,P.toriiBase);
+}
+
+/* ---------- cherry blossom tree ---------- */
+function buildTree(x,z,scale=1){
+  const g=new THREE.Group();g.position.set(x,0,z);group.add(g);const H=Math.round(6*scale);
+  for(let i=0;i<H;i++)addVoxel(g,0,i,0,1.1*i%2?P.trunk:P.trunkDark,{jitter:0.05});
+  const bY=H-1,R=Math.max(2,Math.round(3*scale));
+  for(let dx=-R;dx<=R;dx++)for(let dy=-1;dy<=R;dy++)for(let dz=-R;dz<=R;dz++){
+    if(dx*dx+dy*dy+dz*dz>R*R+0.6)continue;if(Math.random()<0.15)continue;
+    const r=Math.hypot(dx,dy,dz)/R;const col=r<0.4?P.blossomWhite:r<0.72?P.blossomPink:P.blossomRose;
+    addVoxel(g,dx,bY+dy,dz,1,col,{jitter:0.08});
+  }
+}
+
+/* ---------- stone lanterns ---------- */
+function buildLantern(x,z){
+  const g=new THREE.Group();g.position.set(x,0,z);group.add(g);
+  addVoxel(g,0,0,0,1,P.lanternStone);addVoxel(g,0,1,0,0.5,1,0.5,P.lanternStone);
+  addVoxel(g,0,2,0,0.7,0.6,0.7,P.lanternPaper,{emissive:P.lanternGlow,ei:0.9});
+  for(const dx of[-0.5,0.5])for(const dz of[-0.5,0.5])addVoxel(g,dx,2,dz,0.28,P.lanternStone);
+  addVoxel(g,0,2.7,0,1.4,0.3,1.4,P.stoneDark);for(const dx of[-0.7,0.7])for(const dz of[-0.7,0.7])addVoxel(g,dx,2.9,dz,0.5,P.lanternStone);
+  addVoxel(g,0,3.4,0,0.3,0.6,0.3,P.stoneDark);
+}
+
+/* ---------- koi & rocks ---------- */
+function buildKoi(){
+  const g=new THREE.Group();group.add(g);const cx=9,cz=7;
+  for(let i=0;i<5;i++){const m=addVoxel(g,0,0.15,0,Math.random()<0.5?P.koi:P.koiWhite,{shadows:false});m.userData={cx,cz,r:rand(1.2,3.4),ang:Math.random()*6.28,speed:rand(0.15,0.35)};g.add(m);}
+}
+function buildRocks(){
+  const g=new THREE.Group();group.add(g);const pts=[[-9,7],[-11,-4],[12,-6],[7,-11],[-6,-12]];
+  for(const [x,z] of pts){const s=1+Math.floor(Math.random()*2);for(let i=0;i<s*3;i++){addVoxel(g,x+rand(-1,1),rand(0.2,0.8),z+rand(-1,1),rand(0.7,1.4),Math.random()<0.5?P.stone:P.stoneDark,{jitter:0.1});}}
+}
+
+/* ---------- assemble ---------- */
+buildGround();buildPath();buildPlatform();buildPagoda();buildTorii();buildLantern(-6,-8);buildLantern(6,-8);
+buildTree(-11,5,1.3);buildTree(12,4,1.0);buildTree(-7,-11,0.9);buildTree(13,-8,1.1);buildTree(-13,-2,0.8);
+buildKoi();buildRocks();
+
+/* ---------- petals ---------- */
+const petalMat=new THREE.MeshStandardMaterial({color:P.petal,roughness:0.6,side:THREE.DoubleSide});
+const petalGeo=new THREE.BoxGeometry(0.34,0.05,0.22);
+const petalSrc=[[-11,9],[12,7],[-7,8],[13,5],[-13,4]];
+const petals=[];
+for(let i=0;i<110;i++){const m=new THREE.Mesh(petalGeo,petalMat);m.castShadow=false;m.receiveShadow=false;scene.add(m);resetPetal(m,true);petals.push(m);}
+function resetPetal(m,init){const src=petalSrc[(Math.random()*petalSrc.length)|0];m.position.set(src[0]+rand(-2.5,2.5),src[1]+rand(0,3),src[2]+rand(-2.5,2.5));if(init)m.position.y=rand(2,16);m.userData={vy:rand(0.9,1.7),spin:rand(0.5,2.2),ph:Math.random()*6.28,amp:rand(0.3,1.1)};}
+
+/* ---------- lights ---------- */
+scene.add(new THREE.HemisphereLight('#cfe4f2','#6b6152',0.9));
+const sun=new THREE.DirectionalLight('#fff1d6',3.2);sun.position.set(24,32,16);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.near=1;sun.shadow.camera.far=130;const sc=30;
+sun.shadow.camera.left=-sc;sun.shadow.camera.right=sc;sun.shadow.camera.top=sc;sun.shadow.camera.bottom=-sc;sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.02;
+scene.add(sun);scene.add(sun.target);
+const fill=new THREE.DirectionalLight('#bcd6f0',0.5);fill.position.set(-18,10,-14);scene.add(fill);
+
+/* ---------- animate ---------- */
+let last=performance.now();
+function animate(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;const t=now*0.001;
+  for(const m of petals){const u=m.userData;m.position.y-=u.vy*dt;m.position.x+=Math.sin(t*u.spin+u.ph)*u.amp*dt;m.position.z+=Math.cos(t*u.spin*0.8+u.ph)*u.amp*dt;m.rotation.x+=dt*1.5;m.rotation.y+=dt*2;if(m.position.y<-0.3)resetPetal(m,false);}
+  for(const k of group.children[0]&&[]){} // noop guard
+  scene.traverse(o=>{if(o.userData&&o.userData.cx!==undefined){const u=o.userData;u.ang+=u.speed*dt;o.position.set(u.cx+Math.cos(u.ang)*u.r,0.15,u.cz+Math.sin(u.ang)*u.r);o.rotation.y=-u.ang+Math.PI/2;}});
+  controls.update();renderer.render(scene,camera);requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+/* ---------- resize & loader ---------- */
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+setTimeout(()=>document.getElementById('loader').classList.add('hide'),350);
+</script>
+</body>
+</html>

@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>五重の塔 — a voxel pagoda</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#cfe4f0;}
+  #scene{position:fixed;inset:0;display:block;touch-action:none;cursor:grab;}
+  #scene:active{cursor:grabbing;}
+  .ui{position:fixed;z-index:3;pointer-events:none;}
+  #title{top:26px;left:30px;}
+  #title h1{margin:0;font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP","Noto Serif CJK JP",Georgia,serif;
+    font-weight:600;font-size:clamp(30px,4.6vw,52px);line-height:1;color:#332e3a;
+    text-shadow:0 1px 0 rgba(255,255,255,.55);display:flex;align-items:center;gap:14px;}
+  .seal{display:inline-grid;place-items:center;width:.82em;height:.82em;font-size:.62em;font-weight:700;
+    color:#fff;background:#c8402f;border-radius:6px;box-shadow:0 2px 6px rgba(150,40,30,.35);transform:translateY(6%);}
+  #title p{margin:10px 0 0 4px;font:600 11px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+    letter-spacing:.34em;text-transform:uppercase;color:#6f6a7c;}
+  #vert{top:32px;right:36px;writing-mode:vertical-rl;font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",Georgia,serif;
+    font-size:15px;letter-spacing:.55em;color:rgba(64,54,72,.55);}
+  #hint{bottom:22px;right:30px;font:500 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;
+    letter-spacing:.2em;text-transform:uppercase;color:rgba(70,62,80,.6);}
+  #count{bottom:22px;left:30px;font:500 11px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;
+    letter-spacing:.14em;color:rgba(70,62,80,.55);}
+  #fade{position:fixed;inset:0;z-index:6;pointer-events:none;background:linear-gradient(#d7e9f4,#f5eee1);
+    transition:opacity 1.2s ease .1s;}
+  body.ready #fade{opacity:0;}
+  @media (max-width:640px){ #vert{display:none;} }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="title" class="ui">
+  <h1>五重の塔<span class="seal">塔</span></h1>
+  <p>five-storey pagoda · a study in cubes</p>
+</div>
+<div id="vert" class="ui">桜吹雪の午後</div>
+<div id="hint" class="ui">drag to look · scroll to zoom</div>
+<div id="count" class="ui"></div>
+<div id="fade"></div>
+
+<script type="module">
+import * as THREE from "three";
+
+/* ================= renderer / scene ================= */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.domElement.id = "scene";
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xdce9f1, 70, 175);
+
+/* soft sky gradient (canvas → background) */
+{
+  const c = document.createElement("canvas"); c.width = 2; c.height = 512;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0,0,0,512);
+  grad.addColorStop(0.00,"#7fbde4");
+  grad.addColorStop(0.55,"#c9e4f0");
+  grad.addColorStop(1.00,"#f2e7d8");
+  g.fillStyle = grad; g.fillRect(0,0,2,512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  scene.background = tex;
+}
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.5, 400);
+
+/* ================= lights ================= */
+scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x87a065, 0.85));
+const sun = new THREE.DirectionalLight(0xfff0d8, 1.9);
+sun.position.set(38, 52, 22);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera, {left:-44, right:44, top:48, bottom:-44, near:5, far:170});
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.05;
+scene.add(sun, sun.target);
+const fill = new THREE.DirectionalLight(0xbcd7ff, 0.35);
+fill.position.set(-30, 20, -25);
+scene.add(fill);
+
+/* ================= voxel store ================= */
+const vox = new Map();
+function set(x,y,z,hex,opts={}){
+  const c = new THREE.Color(hex);
+  if(opts.jitter !== false){
+    const j = 1 + (Math.random()*2-1)*(opts.jit ?? 0.045);
+    c.multiplyScalar(j);
+  }
+  vox.set(x+","+y+","+z, {x,y,z,c, s:opts.s||[1,1,1], g:opts.g??0});
+}
+const rand = (a,b)=>a+Math.random()*(b-a);
+
+/* pond helpers */
+const PX=11, PZ=6, PRX=4, PRZ=3;
+const inPond = (x,z)=>((x-PX)/PRX)**2 + ((z-PZ)/PRZ)**2 <= 1;
+const inPondOut = (x,z)=>((x-PX)/(PRX+1))**2 + ((z-PZ)/(PRZ+1))**2 <= 1;
+
+/* ================= ground ================= */
+const N = 18;
+for(let x=-N;x<=N;x++) for(let z=-N;z<=N;z++){
+  const d = Math.hypot(x,z);
+  const path = Math.abs(x)<=1 && z>=9 && z<=15;
+  let hex;
+  if(path) hex = 0xb7b0a2;
+  else { const r = Math.random(); hex = r<0.12 ? 0x93c176 : r<0.3 ? 0x7ea45f : 0x89b56c; }
+  set(x,-0.5,z,hex);
+  if(d>15.5 && Math.random()<0.5) set(x,0.5,z, Math.random()<0.5?0x7ea45f:0x93c176);
+  if(!path && d<15 && Math.random()<0.012) set(x,0.5,z,0xf6d6e2,{jit:0.05});
+}
+
+/* pond: basin, water, stone rim, lily pads */
+for(let x=PX-PRX-1;x<=PX+PRX+1;x++) for(let z=PZ-PRZ-1;z<=PZ+PRZ+1;z++){
+  if(inPond(x,z)){
+    set(x,-1.5,z,0x3c566a);
+    set(x,-0.7,z,0x5b93c4,{s:[1,0.6,1],g:1});
+  } else if(inPondOut(x,z)){
+    set(x,-0.5,z,0x9b968c);
+  }
+}
+[[9,5],[12,7],[10,8],[13,5]].forEach(([x,z])=> set(x,-0.34,z,0x5f9e57,{s:[0.8,0.08,0.8],jit:0.08}));
+
+/* ================= stone platform + rail ================= */
+[[8,0.5,0x97968e],[7,1.5,0x9d9c94],[6,2.5,0xa3a29a]].forEach(([h,y,hex])=>{
+  for(let x=-h;x<=h;x++) for(let z=-h;z<=h;z++) set(x,y,z,hex);
+});
+for(let x=-6;x<=6;x+=2) for(let z=-6;z<=6;z+=2)
+  if((Math.abs(x)===6||Math.abs(z)===6) && !(z===6 && Math.abs(x)<=1)) set(x,3,z,0x8f8e86);
+for(let x=-5;x<=5;x++) for(const z of [-6,6]) if(!(z===6 && Math.abs(x)<=1)) set(x,3,z,0x8f8e86);
+for(let z=-5;z<=5;z++) for(const x of [-6,6]) set(x,3,z,0x8f8e86);
+for(let x=-1;x<=1;x++) set(x,0.5,9,0xb0a99b);   /* step down to the path */
+
+/* ================= pagoda ================= */
+function story(yB,b){
+  for(let x=-b;x<=b;x++) for(let z=-b;z<=b;z++) for(let y=yB;y<yB+3;y++){
+    const corner = Math.abs(x)===b && Math.abs(z)===b;
+    set(x,y,z, corner ? 0xa8392c : 0xf3ecdf);
+  }
+  const yW = yB+1;
+  for(const [x,z] of [[0,b],[0,-b],[b,0],[-b,0]]) set(x,yW,z,0x3a2f28,{jit:0.02});
+  if(yB===3){                                     /* ground-floor gate */
+    for(const x of [-1,0,1]){
+      set(x,3,5,0x46352b,{jit:0.03});
+      set(x,4,5,0x46352b,{jit:0.03});
+      set(x,5,5,0xa8392c,{jit:0.03});
+    }
+  }
+}
+function roof(yT,R){                              /* upturned eaves: low rim, corners kicked up */
+  for(let x=-R;x<=R;x++) for(let z=-R;z<=R;z++){
+    const r = Math.max(Math.abs(x),Math.abs(z));
+    let off = (r===R||r===R-1) ? 1 : (r===R-2) ? 2 : 3;
+    const corner = Math.abs(x)===Math.abs(z) && Math.abs(x)>0;
+    if(corner && r>=R-1) off += 1;
+    let hex = 0x46535e;
+    if(off===1) hex = 0x3a4650;
+    if(corner && r>=R-1) hex = 0x333d46;
+    set(x,yT+off,z,hex);
+  }
+}
+const specs = [[3,5,8],[11,4,7],[19,4,7],[27,3,6],[35,3,6]];
+for(const [yB,b,R] of specs){ story(yB,b); roof(yB+3,R); }
+
+/* spire (sōrin) */
+for(let y=43;y<=50;y++) set(0,y,0,0xc9a233,{jit:0.05});
+for(const y of [45,47,49]) for(let x=-1;x<=1;x++) for(let z=-1;z<=1;z++) set(x,y,z,0xc9a233,{jit:0.05});
+set(0,51,0,0xffd75e,{jit:0.04});
+
+/* ================= torii gate ================= */
+{
+  const RED=0xd64533, GRAY=0x8f8f8a;
+  for(const sx of [3,4,-4,-3]) for(let y=0;y<8;y++) for(const sz of [16,17]) set(sx,y,sz,RED,{jit:0.03});
+  for(const sx of [2,3,4,-5,-4,-3]) for(const sz of [15,16,17,18]) set(sx,0,sz,GRAY,{jit:0.04});
+  for(let x=-5;x<=5;x++) for(const z of [16,17]) set(x,5,z,RED,{jit:0.03});   /* nuki */
+  set(0,4,16,0x3a2f28,{jit:0.02});                                            /* shima */
+  for(let x=-7;x<=7;x++) for(const z of [16,17]) set(x,8,z,RED,{jit:0.03});   /* kasagi */
+  set(-7,9,16,RED,{jit:0.03}); set(-7,9,17,RED,{jit:0.03});
+  set( 7,9,16,RED,{jit:0.03}); set( 7,9,17,RED,{jit:0.03});
+  for(let x=-6;x<=6;x++) for(const z of [16,17]) set(x,9,z,GRAY,{jit:0.04});  /* gakuzuka */
+}
+
+/* ================= cherry trees ================= */
+function tree(x,z,h){
+  for(let y=0;y<h;y++) set(x,y,z,0x7a5138,{jit:0.08});
+  const cx=x, cy=h+2, cz=z, r=3;
+  for(let dx=-r;dx<=r;dx++) for(let dy=-r;dy<=r;dy++) for(let dz=-r;dz<=r;dz++){
+    const d2 = dx*dx+dy*dy+dz*dz;
+    if(d2 > r*r*1.15) continue;
+    if(d2 < r*r*0.55 && Math.random()<0.4) continue;
+    if(Math.random()<0.08) continue;
+    const p = [0xf7c9d9,0xf3b1c8,0xfbdde8,0xef9fbd];
+    set(cx+dx, cy+dy, cz+dz, p[(Math.random()*p.length)|0], {jit:0.05});
+  }
+  set(x,h,z,0xf3b1c8,{jit:0.05});
+}
+tree(-13, 3, 5); tree(-9,-11, 6); tree(14,-8, 5); tree(7,13, 4); tree(-16,-13, 4);
+function bush(x,z){ for(let dx=-1;dx<=1;dx++) for(let dy=0;dy<=1;dy++) for(let dz=-1;dz<=1;dz++)
+  if(dx*dx+dz*dz+dy*dy<=2) set(x+dx, dy, z+dz, 0xf4b9cf, {jit:0.06}); }
+bush(10,11); bush(-11,9);
+[[5,10],[-5,12],[15,9],[-6,14]].forEach(([x,z])=>{
+  set(x,0.5,z,0x9b968c,{jit:0.06});
+  if(Math.random()<0.6) set(x+1,0.5,z,0x8f8a80,{jit:0.06});
+});
+
+/* ================= build static instanced mesh ================= */
+const staticList = [], waterList = [];
+for(const v of vox.values()) (v.g===1 ? waterList : staticList).push(v);
+
+const cubeGeo = new THREE.BoxGeometry(1,1,1);
+const dummy = new THREE.Object3D();
+function buildMesh(list, mat, {useColor=true, cast=true}={}){
+  const m = new THREE.InstancedMesh(cubeGeo, mat, list.length);
+  list.forEach((v,i)=>{
+    dummy.position.set(v.x,v.y,v.z);
+    dummy.scale.set(v.s[0],v.s[1],v.s[2]);
+    dummy.rotation.set(0,0,0);
+    dummy.updateMatrix();
+    m.setMatrixAt(i, dummy.matrix);
+    if(useColor) m.setColorAt(i, v.c);
+  });
+  m.instanceMatrix.needsUpdate = true;
+  if(m.instanceColor) m.instanceColor.needsUpdate = true;
+  m.castShadow = cast; m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+buildMesh(staticList, new THREE.MeshLambertMaterial({color:0xffffff}));
+const waterMat = new THREE.MeshLambertMaterial({color:0x5b93c4});
+buildMesh(waterList, waterMat, {useColor:false, cast:false});
+
+/* ================= clouds (drifting, casting soft shadows) ================= */
+const clouds = [];
+for(let i=0;i<4;i++){
+  const list = [];
+  for(let x=-2;x<=2;x++) for(let z=-1;z<=1;z++) list.push({x,z,y:0,c:new THREE.Color(0xf4f8fb).multiplyScalar(0.98+Math.random()*0.02),s:[1,1,1]});
+  for(let x=-1;x<=1;x++) for(let z=-1;z<=1;z++) list.push({x:x+(Math.random()<0.5?0:1),z,y:1,c:new THREE.Color(0xffffff),s:[1,1,1]});
+  const m = buildMesh(list, new THREE.MeshLambertMaterial({color:0xffffff}), {cast:true});
+  m.receiveShadow = false;
+  m.position.set(rand(-35,35), rand(36,42), rand(-30,30));
+  clouds.push({m, speed:rand(0.35,0.6)});
+}
+
+/* ================= blossom petals ================= */
+const P = 110;
+const petalGeo = new THREE.BoxGeometry(0.55,0.07,0.4);
+const petalMat = new THREE.MeshLambertMaterial({color:0xf7c9dc, emissive:0x3f1f2e, emissiveIntensity:0.35});
+const petals = new THREE.InstancedMesh(petalGeo, petalMat, P);
+petals.castShadow = false; petals.receiveShadow = false;
+scene.add(petals);
+const petalData = [];
+for(let i=0;i<P;i++){
+  petalData.push({
+    x:rand(-22,22), y:rand(2,30), z:rand(-22,22),
+    fall:rand(0.7,1.6), ph:rand(0,6.28), sw:rand(0.5,1.3), amp:rand(0.5,1.4),
+    rx:rand(0,6.28), ry:rand(0,6.28),
+    sx:rand(-2,2), sy:rand(-2,2), sc:rand(0.7,1.4)
+  });
+}
+const groundY = (x,z)=> inPond(x,z) ? -0.35 : 0.05;
+
+/* ================= camera orbit ================= */
+const target = new THREE.Vector3(0,22,0);
+let theta = 0.9, userTheta = 0, userPhi = 0, userRadius = 0;
+let dragging = false, px = 0, py = 0;
+const el = renderer.domElement;
+el.addEventListener("pointerdown", e=>{ dragging=true; px=e.clientX; py=e.clientY; el.setPointerCapture(e.pointerId); });
+el.addEventListener("pointermove", e=>{
+  if(!dragging) return;
+  userTheta -= (e.clientX-px)*0.005;
+  userPhi   += (e.clientY-py)*0.004;
+  userPhi = Math.max(-0.45, Math.min(0.5, userPhi));
+  px=e.clientX; py=e.clientY;
+});
+el.addEventListener("pointerup",   ()=> dragging=false);
+el.addEventListener("pointercancel",()=> dragging=false);
+el.addEventListener("wheel", e=>{
+  e.preventDefault();
+  userRadius = Math.max(-20, Math.min(30, userRadius + e.deltaY*0.03));
+},{passive:false});
+
+/* ================= UI: cube count ================= */
+{
+  let total = staticList.length + waterList.length + P;
+  for(const c of clouds) total += c.m.count;
+  document.getElementById("count").textContent =
+    total.toLocaleString()+" cubes · three.js r186";
+}
+
+/* ================= loop ================= */
+const clock = new THREE.Clock();
+const waterBase = new THREE.Color(0x5b93c4);
+let first = true;
+
+function tick(){
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  /* slow orbit */
+  theta += dt*0.06;
+  const phi = Math.max(0.25, Math.min(1.2, 0.55 + userPhi));
+  const radius = Math.max(34, Math.min(90, 58 + userRadius));
+  camera.position.set(
+    target.x + radius*Math.cos(phi)*Math.sin(theta+userTheta),
+    target.y + radius*Math.sin(phi),
+    target.z + radius*Math.cos(phi)*Math.cos(theta+userTheta)
+  );
+  camera.lookAt(target);
+
+  /* petals drift */
+  for(let i=0;i<P;i++){
+    const p = petalData[i];
+    p.ph += dt*p.sw;
+    p.x += Math.cos(p.ph)*p.amp*dt*1.2 + 0.35*dt;
+    p.z += Math.sin(p.ph*0.7)*p.amp*dt*0.6;
+    p.y -= p.fall*dt;
+    p.rx += p.sx*dt; p.ry += p.sy*dt;
+    if(p.y < groundY(p.x,p.z) || Math.abs(p.x)>24){
+      p.y = rand(16,30); p.x = rand(-22,22); p.z = rand(-22,22);
+    }
+    dummy.position.set(p.x,p.y,p.z);
+    dummy.rotation.set(p.rx,p.ry,0);
+    dummy.scale.setScalar(p.sc);
+    dummy.updateMatrix();
+    petals.setMatrixAt(i, dummy.matrix);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+
+  /* clouds drift + water shimmer */
+  for(const c of clouds){
+    c.m.position.x += c.speed*dt;
+    if(c.m.position.x > 48) c.m.position.x = -48;
+  }
+  waterMat.color.copy(waterBase).offsetHSL(0, 0, Math.sin(t*1.3)*0.02);
+
+  renderer.render(scene, camera);
+  if(first){ first=false; document.body.classList.add("ready"); }
+}
+tick();
+
+addEventListener("resize", ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>

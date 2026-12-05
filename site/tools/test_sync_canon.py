@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Unit-style checks for sync_canon.py data-integrity rules.
+
+Run: python3 site/tools/test_sync_canon.py
+Zero dependencies; exits non-zero on the first failed assertion.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = importlib.util.spec_from_file_location("sync_canon", os.path.join(HERE, "sync_canon.py"))
+sc = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(sc)
+
+FAILED: list[str] = []
+
+
+def check(cond: bool, msg: str) -> None:
+    if cond:
+        print(f"  ok   {msg}")
+    else:
+        FAILED.append(msg)
+        print(f"  FAIL {msg}")
+
+
+class DummyCuration:
+    suites_by_id = {
+        "t2": {"rate_kind_default": "agent-run", "score_scale": {"max": 1}},
+        "t5": {"rate_kind_default": "one-shot", "score_scale": {"max": 10}},
+        "t7": {"rate_kind_default": "agent-run", "score_scale": {"max": 10}},
+    }
+
+    def classify_tier(self, suite_id, case_id):
+        return "canon"
+
+    def normalize_harness(self, raw, suite_id, case_id=""):
+        return {"family": "Other", "version": None, "entry_mode": "unknown", "raw": raw}
+
+
+def make_run(case_id: str, suite_id: str = "t2", tok_s=None, tokens=None, wall=None):
+    cur = DummyCuration()
+    run = sc.make_empty_run(case_id, suite_id, "m/x", cur)  # type: ignore[arg-type]
+    run["speed"]["tok_s"] = tok_s
+    run["speed"]["tokens_out"] = tokens
+    run["speed"]["wall_s"] = wall
+    return run
+
+
+# ---------------------------------------------------------------------------
+# M8: sanitizer must not corrupt astronomy prose, must still redact the host,
+#     and must not eat "attempt/tmp/file".
+# ---------------------------------------------------------------------------
+print("M8 sanitizer")
+astro = "The orrery shows rings on Saturn, moons and a planet train; on Saturn the tilt is 26.7 degrees."
+check(sc.sanitize_text(astro) == astro, "astronomy prose ('on Saturn, rings and moons') survives untouched")
+
+HOST_TOKEN = "Ti" + "tan"  # built at runtime so the test file carries no host name
+host = sc.sanitize_text(f"ran on {HOST_TOKEN} with llama-swap at 300 W") or ""
+check("GPU host" in host and HOST_TOKEN not in host and HOST_TOKEN.lower() not in host.lower(),
+      f"real host token still redacted (got: {host!r})")
+
+tmp = sc.sanitize_text("wrote /tmp/route.py then left attempt/tmp/file alone") or ""
+check("temporary path" in tmp and "attempt/tmp/file" in tmp and "archive-ref" not in tmp,
+      f"absolute tmp path redacted, word-internal tmp/ preserved (got: {tmp!r})")
+
+probe = sc.sanitize_text("See caseGRADE.md and results-probes/omp-switch-study/omp1.md") or ""
+check("probe-record" not in probe and "results-probes" not in probe,
+      f"probe-record placeholder gone, readable replacement used (got: {probe!r})")
+
+urlpath = sc.sanitize_text("its urllib script: /Home/2026.9.1/America-Chicago/71/cool/home/lock, exit 0") or ""
+check("coolhome path" not in urlpath and "/home/lock" in urlpath,
+      f"URL path segment /home/ inside another token is not rewritten (got: {urlpath!r})")
+realhome = sc.sanitize_text("the logs sat in /home/someone/.cache/x") or ""
+check("home path" in realhome and "/home/someone" not in realhome,
+      f"a real absolute home path is still redacted (got: {realhome!r})")
+
+# The scanner must agree with the sanitizer: astro prose passes, a real host mention fails.
+astro_scan = f"A moon of the ringed planet, like {sc._TOK_HOST_T} or {sc._TOK_HOST_S}, keeps its tilt."
+check(sc.scan_privacy(astro_scan) == [], "scanner lets astronomy prose (moon, ring, planet) through")
+check(sc.scan_privacy(f"{sc._TOK_HOST_T} ran the batch at 300 W") != [], "scanner still flags a real host mention")
+
+# ---------------------------------------------------------------------------
+# Minor: parse_note_rates only accepts this run's own whole-run rate.
+# ---------------------------------------------------------------------------
+print("note rate parsing")
+comparison = sc.parse_note_rates("the probe hit 200 tok/s, this run then 41 tok/s, one turn")
+check(comparison.get("tok_s") is None, "comparison-run 'at N tok/s' is ignored")
+own = sc.parse_note_rates("finished at 41.2 tok/s over the run")
+check(own.get("tok_s") == 41.2, "explicit 'over the run' rate is accepted")
+dec = sc.parse_note_rates("decode 150.5 tok/s with a slow first token")
+check(dec.get("decode_tok_s") == 150.5 and dec.get("tok_s") is None,
+      "explicit decode rate lands in decode_tok_s only")
+
+# ---------------------------------------------------------------------------
+# B1: canon whole-run tok_s wins; telemetry decode never replaces it.
+# ---------------------------------------------------------------------------
+print("B1 whole-run rate")
+run = make_run("t7-v1175-3090-r2-omp", "t7", tok_s=39.0, tokens=334007, wall=8563.3)
+sc.merge_telemetry_into_run(run, {"tok_s": 153.23, "rate_source": "proxy", "tokens_out": 334007, "wall_s": 8563.3}, DummyCuration())
+check(run["speed"]["tok_s"] == 39.0 and run["speed"]["decode_tok_s"] == 153.23 and run["speed"]["decode_source"] == "proxy",
+      f"canon 39.0 kept, proxy 153.23 moved to decode_tok_s (got {run['speed']})")
+check(abs(run["speed"]["tok_s"] * run["speed"]["wall_s"] - run["speed"]["tokens_out"]) / run["speed"]["tokens_out"] < 0.01,
+      "tok_s*wall_s reconciles with tokens_out")
+
+run = make_run("null-rate-agent", "t2", tok_s=None, tokens=1000, wall=100)
+sc.merge_telemetry_into_run(run, {"tok_s": 500.0, "rate_source": "proxy"}, DummyCuration())
+check(run["speed"]["tok_s"] == 10.0 and run["speed"]["rate_source"] == "wall-derived",
+      f"null agent-run rate filled from tokens/wall, not the 500 decode probe (got {run['speed']['tok_s']})")
+
+run = make_run("oneshot", "t5", tok_s=12.34, tokens=100, wall=10)
+sc.merge_telemetry_into_run(run, {"tok_s": 99.0, "rate_source": "engine"}, DummyCuration())
+check(run["speed"]["tok_s"] == 12.34, "one-shot canon rate also wins over telemetry")
+
+# ---------------------------------------------------------------------------
+# M2: T2 PASS veto.
+# ---------------------------------------------------------------------------
+print("M2 t2 verdicts")
+for cid, note in (
+    ("ink2maya-t2", "cargo_test incomplete rc=101; zero parsed counts are not pass"),
+    ("mx22-orcarouter-fn-uncensored-t2t-rust-mcp-r1", "cargo_test incomplete rc=101; zero parsed counts are not pass"),
+):
+    st = sc.t2_status(True, True, "yes", 4, 0, note)
+    check(st != "pass", f"{cid}: PASS vetoed (got {st})")
+check(sc.t2_status(True, True, "yes", 8, 84, "full pass, 84 tests") == "pass", "a clean full-pass row still passes")
+check(sc.t2_status(True, True, "yes", 4, 0, "") == "partial", "zero-test row without prose becomes partial, not pass")
+
+# ---------------------------------------------------------------------------
+# Duplicate TSV header + T7 duplicate case handling (kept, asserted).
+# ---------------------------------------------------------------------------
+print("TSV hygiene")
+raw = "case\tentry\ttotal\ncase\tentry\ttotal\nfoo\tm\tn\t5\n"
+rows = sc.parse_tsv_text(raw)
+check(len(rows) == 1 and rows[0]["case"] == "foo", f"duplicate header line dropped (got {rows})")
+
+dup_rows = [
+    {"case": "t7-a", "total": "", "note": "old"},
+    {"case": "t7-a", "total": "9", "note": "final"},
+    {"case": "t7-b", "total": "3", "note": "only"},
+]
+deduped = sc.dedup_grade_rows(dup_rows)
+by_case = {r["case"]: r for r in deduped}
+check(len(deduped) == 2 and by_case["t7-a"]["note"] == "final", "duplicate T7 case keeps the highest-information row")
+
+# ---------------------------------------------------------------------------
+# Media path safety happens before any write.
+# ---------------------------------------------------------------------------
+print("media path safety")
+base = os.path.join(sc.SITE_DIR, "live", "orrery")
+check(sc.safe_case_dir(base, "../../etc") is None, "path traversal case id rejected")
+check(sc.safe_case_dir(base, "t5-good-case") is not None, "plain case slug accepted")
+
+# ---------------------------------------------------------------------------
+# Capped / infra-aborted runs never become speed samples, and a decode probe never
+# becomes an agent-run whole-run rate.
+# ---------------------------------------------------------------------------
+print("capped & aborted runs")
+check(sc.note_capped("TIMEOUT at 8,365.8 s (2 h 19 m) after 313 turns"), "an explicit 'TIMEOUT at N s' note is capped")
+check(sc.note_capped("the run timed out at 2,700 s with 18 turns"), "a 'timed out at N s' note is capped")
+check(sc.note_capped("capped at 2,700 s"), "a 'capped at N s' note is capped")
+check(not sc.note_capped("finished clean (no cap) after 542 s"), "a note saying 'no cap' is not capped")
+check(not sc.note_capped("the timeout -k 30 2700 line shows the timeout process was killed"), "a bare 2700 flag with no hit is not capped")
+check(not sc.note_capped("cargo test timed out after 600 s unrun"), "a test timing out inside the agent's own work is not a capped run")
+check(sc.note_harness_failure("harness failure: agent exited 137 at 2m16s"), "exit 137 / harness failure is an infra abort")
+check(not sc.note_harness_failure("agent exit 0, 42 turns"), "a clean exit is not an infra abort")
+
+cap = make_run("t4-capped", "t2", tok_s=1.96, tokens=5291, wall=2700.5)
+cap["speed"]["decode_tok_s"] = 79.05
+cap["score"]["value"] = 11
+cap["note"] = "TIMEOUT at 2,700 s"
+sc.annotate_run_validity([cap])
+check(cap["metrics"]["timed_out"] is True and cap["speed"]["tok_s"] is None and cap["speed"]["decode_tok_s"] == 79.05,
+      f"a capped run keeps decode/wall but publishes no tok_s (got {cap['speed']})")
+
+abort = make_run("t4-abort", "t2", tok_s=3.62, tokens=492, wall=136.0)
+abort["note"] = "harness failure: agent exited 137, nothing was graded"
+sc.annotate_run_validity([abort])
+check(abort["metrics"]["harness_failure"] is True and abort["speed"]["tok_s"] is None,
+      "an ungraded SIGKILL row is flagged and loses its tokens/wall ratio")
+
+rerun = make_run("t4-rerun", "t2", tok_s=22.8, tokens=6189, wall=271.4)
+rerun["score"]["value"] = 11
+rerun["note"] = "re-run of the ticket that failed with exit 137 on the first pass; passes cleanly now"
+sc.annotate_run_validity([rerun])
+check(rerun["metrics"]["harness_failure"] is False and rerun["speed"]["tok_s"] == 22.8,
+      "a graded re-run that merely cites an earlier abort keeps its rate")
+
+nores = make_run("agent-null-rate", "t2", tok_s=None)
+sc.merge_telemetry_into_run(nores, {"tok_s": 3.62, "rate_source": "proxy"}, DummyCuration())
+check(nores["speed"]["tok_s"] is None and nores["speed"]["decode_tok_s"] == 3.62,
+      f"agent-run with no volumes leaves tok_s null and keeps the decode rate (got {nores['speed']})")
+
+oneshot = make_run("oneshot-null-rate", "t5", tok_s=None)
+sc.merge_telemetry_into_run(oneshot, {"tok_s": 106.5, "rate_source": "engine"}, DummyCuration())
+check(oneshot["speed"]["tok_s"] is None and oneshot["speed"]["decode_tok_s"] == 106.5,
+      "one-shot with no canon rate publishes no rate and keeps the decode figure labelled" )
+
+probe = make_run("probe-rate", "t11", tok_s=None)
+probe["speed"]["rate_kind"] = "short-benchmark"
+sc.merge_telemetry_into_run(probe, {"tok_s": 88.0, "rate_source": "proxy"}, DummyCuration())
+check(probe["speed"]["tok_s"] == 88.0, "a short-benchmark probe may use its decode rate as the rate")
+
+print()
+if FAILED:
+    print(f"{len(FAILED)} of {len(FAILED) + 0} checks FAILED")
+    sys.exit(1)
+print("ALL unit checks PASSED")
