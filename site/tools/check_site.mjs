@@ -92,7 +92,17 @@ ok(labCount === manifest.counts.labyrinths, `all ${labCount} labyrinth URLs surv
 ok(store.benchmarks.probes.length === manifest.counts.probes && store.benchmarks.engines.length === manifest.counts.engines && store.benchmarks.tuning.length === manifest.counts.tuning, 'store loaded probes, engines, tuning, and quality checks');
 
 const hero = STORE.computeHeroLayout(store.models, store.familyColors, store.runs);
-ok(hero.planets.length === Object.keys(store.models).length && hero.bands.length >= 10, `hero orrery layout computed ${hero.planets.length} planets in ${hero.bands.length} family bands`);
+// Orbital mechanics: the radial axis is speed (fastest innermost), plus one outer ring
+// for models with no agent-run rate, and the period must shrink as the radius does.
+const rankedPlanets = hero.planets.filter((p) => !p.noAgent).sort((a, b) => b.bestTps - a.bestTps);
+const innermost = rankedPlanets[0];
+const outermost = rankedPlanets[rankedPlanets.length - 1];
+ok(hero.planets.length === Object.keys(store.models).length && hero.families.length > 0,
+  `hero orrery layout computed ${hero.planets.length} planets across ${hero.families.length} families`);
+ok(innermost.r < outermost.r && innermost.period < outermost.period,
+  `hero orbits follow speed: fastest ${Math.round(innermost.bestTps)} tok/s at r=${Math.round(innermost.r)} (${innermost.period}s), slowest ${Math.round(outermost.bestTps)} tok/s at r=${Math.round(outermost.r)} (${outermost.period}s)`);
+ok(hero.bands.some((b) => b.noAgent) && hero.bands.filter((b) => b.ring).length >= 4,
+  'hero draws speed rings and a separate outer ring for models with no agent-run rate');
 
 // Hash routing & v1 legacy redirects
 ok(STORE.parseHash('').view === 'overview' && STORE.parseHash('#showcases').view === 'showcases', 'primary hash routes parse');

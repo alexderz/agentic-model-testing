@@ -41,7 +41,7 @@ export async function renderOverviewView(mount, store, route, { onSelectModel })
             el('span', {}, `Canon runs: ${fmtInt(counts.canon_runs)}`),
             el('span', {}, `Rev: ${manifest.source_rev || '—'}`)),
           el('ul', { class: 'hero-key', 'aria-label': 'How to read the orrery' },
-            el('li', {}, el('span', { class: 'key-dot orbit', 'aria-hidden': 'true' }), 'Faster orbit = higher Agent-Run tok/s'),
+            el('li', {}, el('span', { class: 'key-dot orbit', 'aria-hidden': 'true' }), 'Inner ring = fastest: tighter orbit, quicker lap (Agent-Run tok/s)'),
             el('li', {}, el('span', { class: 'key-dot halo', 'aria-hidden': 'true' }), 'Emerald halo = Test 2 pass'),
             el('li', {}, el('span', { class: 'key-dot unc', 'aria-hidden': 'true' }), 'Dashed ring = uncensored'),
             el('li', {}, 'Outer dashed ring = no agent-run rate'),

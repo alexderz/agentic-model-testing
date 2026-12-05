@@ -12,13 +12,13 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   clear(mount);
   clear(legend);
 
-  const { planets, bands } = computeHeroLayout(store.models, store.familyColors, store.runs, { rMin: 68, rMax: 292, rOuter: 318 });
+  const { planets, bands, families } = computeHeroLayout(store.models, store.familyColors, store.runs, { rMin: 124, rMax: 296, rOuter: 320 });
   const S = 336;
   const root = svg('svg', {
     class: 'orrery',
     viewBox: `${-S} ${-S} ${2 * S} ${2 * S}`,
     role: 'group',
-    'aria-label': `Interactive orrery of ${planets.length} models in ${bands.length} families orbiting the workstation GPUs`,
+    'aria-label': `Interactive orrery of ${planets.length} models around the workstation GPUs; the faster a model runs, the tighter its orbit`,
   });
 
   const defs = svg('defs', {});
@@ -37,15 +37,17 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   defs.append(sunGrad, sunGlow);
   root.appendChild(defs);
 
-  // Family orbit bands (the outer ring carries models with no agent-run rate)
+  // Speed rings: radius encodes agent-run tok/s (fastest innermost); the outer dashed
+  // ring carries models with no agent-run rate and is never ranked.
   bands.forEach((b, i) => {
-    root.appendChild(svg('circle', { r: b.r1, class: `band${b.noAgent ? ' no-agent' : ''}`, style: { '--c': b.color } }));
+    root.appendChild(svg('circle', { r: b.r1, class: `band${b.noAgent ? ' no-agent' : ''}` }));
     const id = `po-band-arc-${i}`;
     const r = Math.max(40, b.r1 - 4);
     defs.appendChild(svg('path', { id, d: `M ${-r} 0 A ${r} ${r} 0 0 1 ${r} 0`, fill: 'none' }));
     const text = svg('text', { class: 'band-label' });
-    const offset = ['50%', '24%', '76%'][i % 3];
-    text.appendChild(svg('textPath', { href: `#${id}`, startOffset: offset, 'text-anchor': 'middle' }, b.family));
+    const offset = i === 0 ? '25%' : '58%';
+    text.appendChild(svg('textPath', { href: `#${id}`, startOffset: offset, 'text-anchor': 'middle' },
+      b.noAgent ? 'no agent-run rate' : (b.label || b.family)));
     root.appendChild(text);
   });
 
@@ -158,8 +160,7 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
       btn.setAttribute('aria-pressed', String(btn.dataset.family === activeFam));
     });
   };
-  for (const b of bands) {
-    if (b.noAgent) continue; // the outer ring is labelled on the ring itself
+  for (const b of families) {
     const btn = el('button', {
       type: 'button',
       class: 'legend-btn',

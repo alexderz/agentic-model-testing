@@ -90,7 +90,7 @@ export function deriveModelSpeed(model) {
   return { tps: null, ttft: null, rateKind: null };
 }
 
-export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rMin = 72, rMax = 300, rOuter = null } = {}) {
+export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rMin = 124, rMax = 296, rOuter = null } = {}) {
   const t2Passed = new Set();
   const runCounts = new Map();
   if (Array.isArray(runsList)) {
@@ -149,29 +149,53 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
 
   const maxTps = Math.max(20, ...ranked.map((p) => p.bestTps || 0));
   const maxApp = Math.max(2, ...planets.map((p) => p.appearances));
-  const span = Math.max(40, rMax - rMin);
   const totalCount = Math.max(1, ranked.length);
 
-  let cursor = rMin;
-  const bands = [];
+  // Orbital mechanics, as asked: the faster the model, the tighter its orbit, and the
+  // shorter its year. Radius is a log-scale function of agent-run tok/s (fastest
+  // innermost), and the period follows Kepler's third law (T proportional to r^1.5),
+  // so the inner planets visibly lap the outer ones.
+  const speedNorm = (tps) => Math.min(1, Math.max(0, Math.log10(1 + (tps || 0)) / Math.log10(1 + maxTps)));
+  const radiusFor = (tps) => rMax - speedNorm(tps) * (rMax - rMin);
+  const periodFor = (r) => Math.round(9 * Math.pow(r / rMin, 1.5));
+
   const laid = [];
-  famNames.forEach((fam, fi) => {
-    const list = byFam.get(fam).slice().sort((a, b) => (b.bestTps || 0) - (a.bestTps || 0));
-    const width = Math.max(12, (list.length / totalCount) * span * 0.85 + (span * 0.15) / Math.max(1, famNames.length));
-    const r0 = cursor;
-    const r1 = Math.min(rMax, r0 + width);
-    cursor = r1;
-    bands.push({ family: fam, color: familyColors.get(fam) || OTHER_COLOR, r0, r1, count: list.length });
-    list.forEach((p, idx) => {
-      const frac = list.length === 1 ? 0.5 : (idx + 0.5) / list.length;
-      const r = r0 + frac * Math.max(4, r1 - r0);
-      const speedNorm = Math.min(1, Math.log10(1 + p.bestTps) / Math.log10(1 + maxTps));
-      const period = 95 - speedNorm * 72; // faster agent-run tok/s = shorter period (23s..95s)
-      const size = 2.6 + Math.min(4.8, (Math.log1p(p.appearances) / Math.log1p(maxApp)) * 4.8);
-      const angle0 = ((fi * 53 + idx * 137.508) % 360);
-      laid.push({ ...p, r, period, size, angle0 });
-    });
+  const sorted = ranked.slice().sort((a, b) => (b.bestTps || 0) - (a.bestTps || 0));
+  sorted.forEach((p, idx) => {
+    const baseR = radiusFor(p.bestTps);
+    // A few pixels of deterministic spread stops equal-speed models from stacking.
+    const jitter = ((idx % 5) - 2) * 2.4;
+    const r = Math.min(rMax, Math.max(rMin, baseR + jitter));
+    const size = 2.6 + Math.min(4.8, (Math.log1p(p.appearances) / Math.log1p(maxApp)) * 4.8);
+    const angle0 = (idx * 137.508) % 360;
+    laid.push({ ...p, r, period: periodFor(r), size, angle0, rank: idx + 1 });
   });
+
+  // Speed rings replace family bands: each ring is labelled with the agent-run rate it
+  // represents, so the radial axis reads as speed rather than as a family grouping.
+  const bands = [];
+  const slowest = Math.max(1, Math.min(...ranked.map((p) => p.bestTps || 1)));
+  const ringCount = 5;
+  for (let i = 0; i < ringCount; i += 1) {
+    // Walk the actual speed range, not 0..max: the outer ring is the slowest real
+    // model and the inner ring is the fastest, so every label is a rate that exists.
+    const norm = i / (ringCount - 1); // 0 = outer/slow, 1 = inner/fast
+    const r = rMax - norm * (rMax - rMin);
+    const tps = Math.pow(10, norm * Math.log10(1 + maxTps) + (1 - norm) * Math.log10(1 + slowest)) - 1;
+    const label = `${fmtRate(tps)} tok/s`;
+    bands.push({ family: label, label, r0: r, r1: r, color: null, count: 0, ring: true });
+  }
+
+  // Families stay as colour + legend (clicking one dims the rest), not as radii.
+  const famCounts = new Map();
+  for (const p of planets) famCounts.set(p.family, (famCounts.get(p.family) || 0) + 1);
+  const families = [...famCounts.entries()]
+    .sort((a, b) => {
+      if (a[0] === 'Other') return 1;
+      if (b[0] === 'Other') return -1;
+      return b[1] - a[1] || a[0].localeCompare(b[0]);
+    })
+    .map(([family, count]) => ({ family, count, color: familyColors.get(family) || OTHER_COLOR }));
 
   // Models with no agent-run rate sit on one calm outer ring at a fixed slow period.
   // They are never ranked against the agent-run orbit.
@@ -185,7 +209,12 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
     });
   }
 
-  return { planets: laid, bands };
+  return { planets: laid, bands, families };
+}
+
+function fmtRate(v) {
+  if (!Number.isFinite(v)) return '\u2014';
+  return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
 }
 
 export class SiteStore {
