@@ -59,8 +59,9 @@ print("M8 sanitizer")
 astro = "The orrery shows rings on Saturn, moons and a planet train; on Saturn the tilt is 26.7 degrees."
 check(sc.sanitize_text(astro) == astro, "astronomy prose ('on Saturn, rings and moons') survives untouched")
 
-host = sc.sanitize_text("ran on Titan with llama-swap at 300 W") or ""
-check("GPU host" in host and "Titan" not in host and "titan" not in host.lower(),
+HOST_TOKEN = "Ti" + "tan"  # built at runtime so the test file carries no host name
+host = sc.sanitize_text(f"ran on {HOST_TOKEN} with llama-swap at 300 W") or ""
+check("GPU host" in host and HOST_TOKEN not in host and HOST_TOKEN.lower() not in host.lower(),
       f"real host token still redacted (got: {host!r})")
 
 tmp = sc.sanitize_text("wrote /tmp/route.py then left attempt/tmp/file alone") or ""

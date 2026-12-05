@@ -5,7 +5,7 @@
 # it cannot invent rows: every number comes from the lab's canonical tables.
 #
 # Usage:
-#   site/tools/publish_update.sh --repo /path/to/site-checkout [--lab /srv/evals/model-bakeoff]
+#   site/tools/publish_update.sh --repo /path/to/site-checkout --lab /path/to/lab-repo
 #                                [--dry-run] [--no-push]
 #
 # Exit codes: 0 = published or nothing to publish; 1 = check failed, nothing pushed;
@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 
 REPO=""
-LAB="/srv/evals/model-bakeoff"
+LAB="${BAKEOFF_LAB_DIR:-}"
 DRY_RUN=0
 PUSH=1
 
@@ -29,6 +29,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$REPO" ] || { echo "ERROR: --repo is required" >&2; exit 1; }
+[ -n "$LAB" ] || { echo "ERROR: --lab (or BAKEOFF_LAB_DIR) is required" >&2; exit 1; }
 REPO="$(cd "$REPO" && pwd)"
 cd "$REPO"
 [ -d .git ] || { echo "ERROR: $REPO is not a git checkout" >&2; exit 1; }
