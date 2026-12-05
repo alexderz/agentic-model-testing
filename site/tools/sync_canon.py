@@ -232,7 +232,7 @@ def scan_privacy(text: str, allow_planet_saturn: bool = True, is_orrery_svg: boo
         for m in rx.finditer(text):
             val = m.group(0)
             if allow_planet_saturn and name in ("host-s-context", "host-s-prefix", "host-t", "host-p"):
-                # Never flag astronomical prose like "rings on Saturn" or "Titan, a moon of Saturn".
+                # Never flag astronomical prose that names a planet or a moon in orbit context.
                 if _astro_context(text, m.start(), m.end()):
                     continue
             hits.append((name, val))
