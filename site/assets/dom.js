@@ -138,6 +138,7 @@ export const VERDICT_META = {
   pass: { glyph: '✓', label: 'Pass', cls: 'v-pass' },
   partial: { glyph: '◐', label: 'Partial', cls: 'v-partial' },
   fail: { glyph: '✕', label: 'Fail', cls: 'v-fail' },
+  timeout: { glyph: '◷', label: 'Timeout', cls: 'v-fail' },
   ungraded: { glyph: '–', label: 'Ungraded', cls: 'v-ungraded' },
   unknown: { glyph: '–', label: 'Unknown', cls: 'v-unknown' },
 };
@@ -154,6 +155,7 @@ export function verdictChip(status, customLabel = null) {
 export const RATE_META = {
   'agent-run': { label: 'Agent-Run', cls: 'rate-agent' },
   'one-shot': { label: 'One-Shot', cls: 'rate-oneshot' },
+  'two-turn': { label: 'Two-Turn', cls: 'rate-oneshot' },
   'short-benchmark': { label: 'Short Bench', cls: 'rate-bench' },
 };
 
@@ -186,6 +188,18 @@ export function fmtInt(n) {
 export function fmtTokS(n) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   return `${fmt(n, 1)} tok/s`;
+}
+
+// Optional secondary decode rate. Never a headline: callers keep whole-run tok/s as the rate
+// and use this only as a small supporting figure.
+export function decodeFigure(speed) {
+  const v = speed && speed.decode_tok_s;
+  if (v == null || !Number.isFinite(Number(v))) return null;
+  return el('span', {
+    class: 'muted decode-figure',
+    style: { fontSize: '0.68rem' },
+    title: 'Measured decode rate (secondary; headline is whole-run tok/s)',
+  }, `decode ${fmt(v, 1)} tok/s`);
 }
 
 export function fmtTtft(sec) {

@@ -213,7 +213,7 @@ from 0.2) with a hot-expert cache in VRAM and its own MTP drafting.
 | Version | Date | Result |
 | --- | --- | --- |
 | 0.1.39 / 0.1.40.3 | 2026-10-04 to 2026-10-09 | 30-45 tok/s decode, 21-30 tok/s over a whole run; test 2 full passes with Flash-Next and Swift 1.5. |
-| 0.1.42 | 2026-10-10 to 2026-10-12 | Release defaults were slower on Titan (test 1 at 16.8 tok/s, 94 min; test 2 at 19.2 tok/s, 98 min). With the old PCIe share, long answers decoded at 95 tok/s against 48 and large prompts were read at 1,983 against 1,177 tok/s; test 1 at 33.8 and test 2 at 30.1 tok/s (61 min). |
+| 0.1.42 | 2026-10-10 to 2026-10-12 | Release defaults were slower on our GPU box (test 1 at 16.8 tok/s, 94 min; test 2 at 19.2 tok/s, 98 min). With the old PCIe share, long answers decoded at 95 tok/s against 48 and large prompts were read at 1,983 against 1,177 tok/s; test 1 at 33.8 and test 2 at 30.1 tok/s (61 min). |
 | 0.1.44.1 | 2026-10-15 | Two rounds each against 0.1.42: load 60 s against 214 s, decode 44.9 against 18.3 tok/s. Decode is the mean of two rounds each. The first 0.1.42 round was cold (13.1 tok/s) and the second warm (23.5), so against the warm round the gain is about 1.9x. |
 | 0.1.45 | 2026-10-20 | IQ3_S with MTP, code prompt: 29.4 tok/s, against 35.4 on 0.2.0-beta on the same prompt. |
 | 0.2.0-beta | 2026-10-20 | Gyro-S (TQ1_0) with an MTP draft: 118.6 tok/s on code, text only. Test 2: full pass in 24 minutes (6 tools, 108 tests), 89.8 tok/s over the run. Agent pagoda 9 of 10. |

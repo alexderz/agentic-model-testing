@@ -4,7 +4,7 @@
 
 import {
   el, svg, clear, isLabyrinthUrl, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtTokS, fmtTtft, fmtDuration, shortLabel,
+  fmt, fmtTokS, fmtTtft, fmtDuration, shortLabel, decodeFigure,
 } from './dom.js';
 import { petalScore } from './charts.js';
 
@@ -566,7 +566,7 @@ function renderSide(item, m) {
         el('div', { class: 'mono', style: { fontSize: '1.05rem', fontWeight: '700' } }, score.display || `${fmt(score.value)}/10`),
         el('div', { class: 'muted', style: { fontSize: '0.78rem' } }, `Client 3D verifier: ${passCount}/10 rules passed`))),
     el('dl', { class: 'vnums' },
-      el('div', {}, el('dt', {}, 'Agent-Run Speed'), el('dd', {}, fmtTokS(sp.tok_s))),
+      el('div', {}, el('dt', {}, 'Agent-Run Speed'), el('dd', {}, fmtTokS(sp.tok_s), decodeFigure(sp))),
       el('div', {}, el('dt', {}, 'TTFT'), el('dd', {}, fmtTtft(sp.ttft_s))),
       el('div', {}, el('dt', {}, 'Wall Time'), el('dd', {}, fmtDuration(sp.wall_s))),
       el('div', {}, el('dt', {}, '3D BFS Route'), el('dd', {}, `${analysis.routeLen} steps`))),
@@ -590,4 +590,5 @@ export function closeLabyrinth() {
   if (dlg.open) dlg.close();
   document.body.classList.remove('modal-open');
   if (returnTo && returnTo.isConnected) returnTo.focus();
+  else { const app = document.getElementById('app'); if (app) app.focus(); }
 }

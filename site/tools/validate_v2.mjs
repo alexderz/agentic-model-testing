@@ -300,7 +300,7 @@ const TOK_TAX = '\\b' + dc(116, 97, 120) + '[\\s_-]*(?:return|form|1040|w2|w-2|s
 const PRIVACY_RULES = [
   ['surname', new RegExp(TOK_SURNAME, 'i')],
   ['user-dot', new RegExp(TOK_USER_DOT.replace(/\./g, '\\.'), 'i')],
-  ['host-s-prefix', new RegExp(TOK_HOST_S + '-(?!orbit|ring|rings|body|planet|arm|gear|grad|glow|group|label|track|system|pivot|spin|rot|disk|disc|shadow|sphere|band|path|g\\b|el\\b)', 'i')],
+  ['host-s-prefix', new RegExp(TOK_HOST_S + '-(?!orbit|ring|rings|body|planet|arm|gear|grad|glow|group|label|track|system|pivot|spin|rot|disk|disc|shadow|sphere|band|path|anim|g\\b|el\\b)', 'i')],
   ['host-s-context', new RegExp(`\\b(?:on|via|from)\\s+${TOK_HOST_S}\\b|${TOK_HOST_S}\\s+(?:proxy|sandbox|host|disk|nvme|nas)`, 'i')],
   ['host-t', new RegExp(`\\b${TOK_HOST_T}\\b(?!\\s*(?:v\\b|xp\\b|rtx\\b|black\\b|moon))`, 'i')],
   ['host-p', new RegExp(`\\b${TOK_HOST_P}\\b`, 'i')],
@@ -312,7 +312,7 @@ const PRIVACY_RULES = [
   ['mesh-100', /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/],
   ['srv-path', new RegExp(TOK_SRV.replace(/\//g, '\\/'))],
   ['var-home', new RegExp(TOK_VHOME.replace(/\//g, '\\/'))],
-  ['home-path', new RegExp(TOK_HOME.replace(/\//g, '\\/') + '(?!operator)')],
+  ['home-path', new RegExp('(?<![\\w/])' + TOK_HOME.replace(/\//g, '\\/') + '(?!operator)')],
   ['nas-ref', new RegExp('\\b' + TOK_NAS.replace(/\//g, '\\/'))],
   ['ticket-id', new RegExp(`\\b${TOK_TKT}-\\d+\\b`)],
   ['forbidden-suite', new RegExp(TOK_T12, 'i')],
@@ -326,6 +326,7 @@ function scanPrivacyText(text, isOrrerySvg = false) {
   const hits = [];
   for (const [name, rx] of PRIVACY_RULES) {
     if (isOrrerySvg && name === 'host-p') continue;
+    if (isOrrerySvg && name === 'host-s-prefix') continue;
     const m = rx.exec(text);
     if (m) {
       if (name === 'host-s-context') {
@@ -505,6 +506,47 @@ const countMismatches = Object.entries(expectedCounts).filter(([k, v]) => manife
 check(countMismatches.length === 0, `manifest.counts exactly match computed totals${countMismatches.length ? ' (' + countMismatches.map(([k, v]) => `${k}: ${manifest.counts[k]} != ${v}`).join(', ') + ')' : ''}`);
 check(runs.count === expectedCounts.runs && runs.canon_count === expectedCounts.canon_runs && runs.sweep_count === expectedCounts.sweep_runs, 'runs.json counts match manifest');
 
+// ---------------------------------------------------------------------------
+// 2b. Speed integrity: whole-run tok_s must reconcile with tokens_out / wall_s
+// ---------------------------------------------------------------------------
+
+console.log('2b. Speed integrity');
+const speedErrors = [];
+let agentRateRows = 0;
+let agentRateConsistent = 0;
+const worstAgent = [];
+for (const r of runs.runs) {
+  const s = r.speed;
+  if (!s) continue;
+  if (s.tok_s != null && s.tok_s > 5000) {
+    speedErrors.push(`${r.id}: tok_s ${s.tok_s} > 5000`);
+  }
+  const hasVolumes = s.tok_s != null && s.tokens_out != null && s.wall_s != null && s.tokens_out > 0 && s.wall_s > 0;
+  if (!hasVolumes) continue;
+  const relErr = Math.abs(s.tok_s * s.wall_s - s.tokens_out) / s.tokens_out;
+  if (s.rate_kind === 'agent-run') {
+    agentRateRows++;
+    if (relErr <= 0.35) agentRateConsistent++;
+    worstAgent.push([relErr, r.id, s.tok_s, s.wall_s, s.tokens_out]);
+    // Whole-run reconciliation is an agent-run invariant: one-shot runs keep the lab's
+    // canon decode time (wall includes container start), so it is not a tokens/wall test.
+    if (relErr > 0.35) {
+      speedErrors.push(`${r.id}: |tok_s*wall_s-tokens_out|/tokens_out=${relErr.toFixed(3)} (${s.tok_s}*${s.wall_s} vs ${s.tokens_out})`);
+    }
+  }
+}
+worstAgent.sort((a, b) => b[0] - a[0]);
+check(
+  speedErrors.length === 0,
+  `agent-run tok_s reconciles with tokens_out/wall_s (<=35%) and every tok_s <= 5000${speedErrors.length ? ' — ' + speedErrors.length + ' bad: ' + speedErrors.slice(0, 5).join(' | ') : ''}`
+);
+console.log(
+  `       agent-run rows with tok_s+tokens_out+wall_s: ${agentRateRows}, within 35%: ${agentRateConsistent}` +
+    (worstAgent.length ? `, worst: ${worstAgent.slice(0, 3).map(([e, id]) => `${id} (${(e * 100).toFixed(1)}%)`).join(', ')}` : '')
+);
+const decodeLeaks = runs.runs.filter((r) => r.speed && r.speed.rate_kind === 'agent-run' && r.speed.decode_tok_s != null && r.speed.tok_s != null && Math.abs(r.speed.decode_tok_s - r.speed.tok_s) < 0.005 && r.speed.tokens_out != null && r.speed.wall_s != null && Math.abs(r.speed.tok_s * r.speed.wall_s - r.speed.tokens_out) / r.speed.tokens_out > 0.35);
+check(decodeLeaks.length === 0, `no agent-run row publishes a proxy decode rate as its whole-run tok_s (${decodeLeaks.length} leaks)`);
+
 // Exact manifest.files bytes & sha256 verification
 let fileMetaBad = [];
 for (const [k, entry] of Object.entries(manifest.files)) {
@@ -541,12 +583,13 @@ for (const cid of q19Cases) {
 
 console.log('3. Privacy & security scan');
 const scanTargets = [
-  ...walkFiles(V2_DIR),
+  ...walkFiles(join(SITE_DIR, 'data')),
   ...walkFiles(join(SITE_DIR, 'live')),
-  join(SITE_DIR, 'data', 'curation.json'),
+  ...walkFiles(join(REPO_ROOT, 'docs')),
+  ...walkFiles(join(REPO_ROOT, 'data-src')),
+  join(REPO_ROOT, 'README.md'),
   ...walkFiles(SCHEMA_DIR),
   join(REPO_ROOT, 'DESIGN.md'),
-  join(REPO_ROOT, 'docs', 'site-v2-architecture.md'),
 ].filter((p) => existsSync(p) && statSync(p).isFile());
 
 const privacyHits = [];

@@ -12,6 +12,7 @@ const store = new SiteStore('data/v2');
 let activeView = null;
 let lastPrimaryHash = '#overview';
 let cleanupView = null;
+let pendingModelReturn = null;
 
 const VIEW_RENDERERS = {
   overview: renderOverviewView,
@@ -26,6 +27,8 @@ function navigateModel(modelId, returnTo = null) {
   if (current.view) lastPrimaryHash = location.hash || `#${current.view}`;
   const targetHash = `#model/${encodeURIComponent(modelId)}`;
   if (location.hash !== targetHash) {
+    // Keep the explicit trigger across the hashchange so the drawer can restore focus.
+    if (returnTo) pendingModelReturn = returnTo;
     location.hash = targetHash;
   } else {
     openModelOverlay(modelId, returnTo);
@@ -60,24 +63,45 @@ function updateNav(view) {
 }
 
 async function handleRoute() {
-  const route = parseHash(location.hash);
-
-  // Model detail drawer overlay: keep underlying primary view intact (or render overview on direct deep link)
-  if (route.modelId) {
-    if (!activeView) {
-      await mountPrimaryView({ view: 'overview' });
+  let route;
+  try {
+    route = parseHash(location.hash);
+    if (route.invalid) {
+      throw new Error(`Malformed URL hash: ${location.hash}`);
     }
-    openModelOverlay(route.modelId);
-    return;
+  } catch (err) {
+    recordRenderError('route', err);
+    if (location.hash && location.hash !== '#overview') history.replaceState(null, '', '#overview');
+    route = { view: 'overview' };
   }
 
-  if (isDrawerOpen()) closeDrawer(false);
-  const targetView = route.view || 'overview';
-  lastPrimaryHash = location.hash && !route.legacy ? location.hash : `#${targetView}`;
-  await mountPrimaryView({ ...route, view: targetView });
+  try {
+    // Model detail drawer overlay: keep underlying primary view intact (or render overview on direct deep link)
+    if (route.modelId) {
+      if (!activeView) {
+        await mountPrimaryView({ view: 'overview' });
+      }
+      const trigger = pendingModelReturn;
+      pendingModelReturn = null;
+      openModelOverlay(route.modelId, trigger);
+      return;
+    }
+
+    pendingModelReturn = null;
+    if (isDrawerOpen()) closeDrawer(false);
+    const targetView = route.view || 'overview';
+    lastPrimaryHash = location.hash && !route.legacy ? location.hash : `#${targetView}`;
+    await mountPrimaryView({ ...route, view: targetView });
+  } catch (err) {
+    recordRenderError('route', err);
+    try { await mountPrimaryView({ view: 'overview' }); } catch { /* keep the banner */ }
+  }
 }
 
+let viewGeneration = 0;
+
 async function mountPrimaryView(route) {
+  const gen = ++viewGeneration;
   const app = $('app');
   if (cleanupView) {
     try { cleanupView(); } catch { /* ignore cleanup error */ }
@@ -87,15 +111,23 @@ async function mountPrimaryView(route) {
   updateNav(route.view);
 
   const renderer = VIEW_RENDERERS[route.view] || renderOverviewView;
+  const staging = document.createElement('div');
   try {
-    const cleanup = await renderer(app, store, route, {
+    const cleanup = await renderer(staging, store, route, {
       onSelectModel: (id, trigger) => navigateModel(id, trigger),
     });
+    // A newer route may have started while this view was loading; discard the stale result.
+    if (gen !== viewGeneration) {
+      if (typeof cleanup === 'function') cleanup();
+      return;
+    }
+    clear(app);
+    while (staging.firstChild) app.appendChild(staging.firstChild);
     if (typeof cleanup === 'function') cleanupView = cleanup;
     document.body.dataset.rendered = '1';
     if (!route.anchor) window.scrollTo({ top: 0, behavior: 'auto' });
   } catch (err) {
-    recordRenderError(route.view, err);
+    if (gen === viewGeneration) recordRenderError(route.view, err);
   }
 }
 
@@ -105,6 +137,7 @@ function recordRenderError(scope, err) {
   const banner = $('load-error');
   if (banner) {
     banner.hidden = false;
+    banner.dataset.renderError = scope;
     banner.textContent = `Render error in ${scope}: ${err && err.message ? err.message : String(err)}`;
   }
 }

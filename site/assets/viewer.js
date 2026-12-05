@@ -7,7 +7,7 @@
 
 import {
   el, clear, isLiveUrl, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, shortLabel,
+  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, shortLabel, decodeFigure,
 } from './dom.js';
 import { petalScore } from './charts.js';
 
@@ -172,7 +172,7 @@ function fillSide(side, item, m) {
           score.display || `${fmt(score.value)}/${fmt(score.max || 10)}`),
         rubricRow)),
     el('dl', { class: 'vnums' },
-      el('div', {}, el('dt', {}, 'Throughput'), el('dd', {}, fmtTokS(sp.tok_s))),
+      el('div', {}, el('dt', {}, 'Throughput'), el('dd', {}, fmtTokS(sp.tok_s), decodeFigure(sp))),
       el('div', {}, el('dt', {}, 'TTFT'), el('dd', {}, fmtTtft(sp.ttft_s))),
       el('div', {}, el('dt', {}, 'Wall Time'), el('dd', {}, fmtDuration(sp.wall_s))),
       el('div', {}, el('dt', {}, 'Reply Tokens'), el('dd', {}, fmtInt(sp.tokens_out))),
@@ -271,4 +271,5 @@ export function closeViewer() {
   if (dlg.open) dlg.close();
   document.body.classList.remove('modal-open');
   if (returnTo && returnTo.isConnected) returnTo.focus();
+  else { const app = document.getElementById('app'); if (app) app.focus(); }
 }

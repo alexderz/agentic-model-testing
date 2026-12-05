@@ -12,7 +12,7 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   clear(mount);
   clear(legend);
 
-  const { planets, bands } = computeHeroLayout(store.models, store.familyColors, store.runs, { rMin: 72, rMax: 306 });
+  const { planets, bands } = computeHeroLayout(store.models, store.familyColors, store.runs, { rMin: 68, rMax: 292, rOuter: 318 });
   const S = 336;
   const root = svg('svg', {
     class: 'orrery',
@@ -37,9 +37,9 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   defs.append(sunGrad, sunGlow);
   root.appendChild(defs);
 
-  // Family orbit bands
+  // Family orbit bands (the outer ring carries models with no agent-run rate)
   bands.forEach((b, i) => {
-    root.appendChild(svg('circle', { r: b.r1, class: 'band', style: { '--c': b.color } }));
+    root.appendChild(svg('circle', { r: b.r1, class: `band${b.noAgent ? ' no-agent' : ''}`, style: { '--c': b.color } }));
     const id = `po-band-arc-${i}`;
     const r = Math.max(40, b.r1 - 4);
     defs.appendChild(svg('path', { id, d: `M ${-r} 0 A ${r} ${r} 0 0 1 ${r} 0`, fill: 'none' }));
@@ -56,7 +56,7 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   const sunCaption = hw && hw.gpu_secondary ? '3090 + V100' : 'RTX 3090';
   root.appendChild(svg('text', { y: 48, class: 'sun-label', 'text-anchor': 'middle' }, sunCaption));
 
-  // Readout updater
+  // Readout updater — the lane is named on every reading.
   const showReadout = (p) => {
     clear(readout);
     if (!p) {
@@ -65,31 +65,48 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
         : 'No models loaded.';
       return;
     }
-    readout.append(
-      el('strong', {}, p.short),
-      familyChip(p.family, p.color),
-      p.rateKind ? rateChip(p.rateKind) : null,
-      el('span', { class: 'mono' }, `${fmtTokS(p.bestTps)} · TTFT ${fmtTtft(p.ttft)}`),
-      el('span', { class: 'muted' }, `${p.appearances} ${p.appearances === 1 ? 'run' : 'runs'}`),
+    const bits = [el('strong', {}, p.short), familyChip(p.family, p.color)];
+    if (p.hasAgentRun) {
+      bits.push(
+        rateChip('agent-run'),
+        el('span', { class: 'mono' }, `Agent-Run ${fmtTokS(p.bestTps)} · TTFT ${fmtTtft(p.ttft)}`),
+        el('span', { class: 'muted' }, `${p.appearances} ${p.appearances === 1 ? 'run' : 'runs'}`));
+    } else {
+      bits.push(
+        el('span', { class: 'mono muted' }, 'no agent-run rate'),
+        el('span', { class: 'muted' }, 'outer ring · not ranked'));
+    }
+    bits.push(
       p.passed2 ? kindChip('✓ T2 Pass', 'verdict v-pass') : null,
-      p.uncensored ? kindChip('uncensored', 'cat-unc') : null,
-    );
+      p.uncensored ? kindChip('uncensored', 'cat-unc') : null);
+    readout.append(...bits.filter(Boolean));
   };
 
-  // Planets
+  // Planets — roving tabindex: exactly one planet is in the tab order, arrow keys move it.
   const groups = [];
+  let focusIdx = 0;
+  const setRoving = (i) => {
+    if (!groups.length) return;
+    focusIdx = (i + groups.length) % groups.length;
+    groups.forEach(({ g }, k) => g.setAttribute('tabindex', k === focusIdx ? '0' : '-1'));
+  };
+
   for (const p of planets) {
     root.appendChild(svg('circle', { r: p.r, class: 'orbit' }));
+    const rateText = p.hasAgentRun
+      ? `${fmtTokS(p.bestTps)}, TTFT ${fmtTtft(p.ttft)}`
+      : 'no agent-run rate; outer ring';
     const g = svg('g', {
-      class: `planet${p.passed2 ? ' passed' : ''}${p.uncensored ? ' unc' : ''}`,
-      tabindex: 0,
+      class: `planet${p.passed2 ? ' passed' : ''}${p.uncensored ? ' unc' : ''}${p.noAgent ? ' no-agent' : ''}`,
+      tabindex: groups.length === 0 ? 0 : -1,
       role: 'button',
       style: { '--c': p.color },
       'data-family': p.family,
+      'data-lane': p.hasAgentRun ? 'agent-run' : 'none',
       transform: `rotate(${p.angle0.toFixed(1)})`,
-      'aria-label': `${p.short} (${p.family}): ${fmtTokS(p.bestTps)}, TTFT ${fmtTtft(p.ttft)}. Activate to open model drawer.`,
+      'aria-label': `${p.short} (${p.family}): ${rateText}. Activate to open model drawer.`,
     });
-    g.appendChild(svg('title', {}, `${p.label} · ${fmtTokS(p.bestTps)} · TTFT ${fmtTtft(p.ttft)}`));
+    g.appendChild(svg('title', {}, `${p.label} · ${rateText}`));
     if (p.passed2) g.appendChild(svg('circle', { cx: p.r, cy: 0, r: p.size + 3.2, class: 'halo' }));
     g.appendChild(svg('circle', { cx: p.r, cy: 0, r: p.size, class: 'body' }));
     if (p.uncensored) g.appendChild(svg('circle', { cx: p.r, cy: 0, r: p.size + 1.6, class: 'unc-ring' }));
@@ -97,11 +114,24 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
 
     const hover = () => showReadout(p);
     const activate = () => { if (onSelectModel) onSelectModel(p.id, g); };
+    const idx = groups.length;
     g.addEventListener('mouseenter', hover);
-    g.addEventListener('focus', hover);
+    g.addEventListener('focus', () => { showReadout(p); setRoving(idx); });
     g.addEventListener('click', activate);
     g.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); return; }
+      let next = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = groups[(idx + 1) % groups.length];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = groups[(idx - 1 + groups.length) % groups.length];
+      else if (e.key === 'Home') next = groups[0];
+      else if (e.key === 'End') next = groups[groups.length - 1];
+      if (next) {
+        e.preventDefault();
+        next.g.focus();
+        // SVG focus events are unreliable across engines; update the readout explicitly.
+        showReadout(next.p);
+        setRoving(groups.indexOf(next));
+      }
     });
     root.appendChild(g);
     groups.push({ g, p });
@@ -110,16 +140,26 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
   mount.appendChild(root);
   showReadout(null);
 
-  // Interactive family legend spotlight
+  // Family legend spotlight
   let activeFam = null;
+  let laneAgentOnly = false;
+  const applyDim = () => {
+    for (const { g, p } of groups) {
+      const famDim = activeFam != null && p.family !== activeFam;
+      const laneDim = laneAgentOnly && !p.hasAgentRun;
+      g.classList.toggle('dim', famDim || laneDim);
+    }
+    root.classList.toggle('lane-agent', laneAgentOnly);
+  };
   const spot = (fam) => {
     activeFam = activeFam === fam ? null : fam;
-    for (const { g, p } of groups) g.classList.toggle('dim', activeFam != null && p.family !== activeFam);
+    applyDim();
     legend.querySelectorAll('button').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(btn.dataset.family === activeFam));
     });
   };
   for (const b of bands) {
+    if (b.noAgent) continue; // the outer ring is labelled on the ring itself
     const btn = el('button', {
       type: 'button',
       class: 'legend-btn',
@@ -128,6 +168,27 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
     }, familyChip(b.family, b.color), el('span', { class: 'mono muted' }, String(b.count)));
     btn.addEventListener('click', () => spot(b.family));
     legend.appendChild(el('li', {}, btn));
+  }
+
+  // Small lane filter: dims models that have no agent-run rate.
+  const legendParent = legend.parentNode;
+  if (legendParent) {
+    legendParent.querySelectorAll(':scope > .lane-filter').forEach((n) => n.remove());
+    const laneFilter = el('div', { class: 'lane-filter', role: 'group', 'aria-label': 'Orbit lane filter' });
+    const allBtn = el('button', { type: 'button', class: 'lane-btn active', 'aria-pressed': 'true' }, 'All');
+    const agentBtn = el('button', { type: 'button', class: 'lane-btn', 'aria-pressed': 'false' }, 'Agent-Run only');
+    const setLane = (agentOnly) => {
+      laneAgentOnly = agentOnly;
+      applyDim();
+      allBtn.classList.toggle('active', !agentOnly);
+      agentBtn.classList.toggle('active', agentOnly);
+      allBtn.setAttribute('aria-pressed', String(!agentOnly));
+      agentBtn.setAttribute('aria-pressed', String(agentOnly));
+    };
+    allBtn.addEventListener('click', () => setLane(false));
+    agentBtn.addEventListener('click', () => setLane(true));
+    laneFilter.append(allBtn, agentBtn);
+    legendParent.insertBefore(laneFilter, legend);
   }
 
   // Motion loop with reduced-motion, visibility, IntersectionObserver, and manual pause support

@@ -8,7 +8,7 @@ import {
   fmt, fmtCtx, fmtTtft, shortLabel, VERDICT_META,
 } from '../dom.js';
 
-const STATUS_RANK = { pass: 3, partial: 2, fail: 1, ungraded: 0, unknown: 0 };
+const STATUS_RANK = { pass: 3, partial: 2, fail: 1, timeout: 1, ungraded: 0, unknown: 0 };
 
 export async function renderModelsView(mount, store, route, { onSelectModel }) {
   clear(mount);
@@ -51,7 +51,7 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
   const container = el('div', { class: 'container view-band' });
   container.appendChild(el('div', { class: 'section-head' },
     el('div', {},
-      el('p', { class: 'kicker' }, 'Canonical Catalog · Zero Unknowns'),
+      el('p', { class: 'kicker' }, 'Canonical Catalog · Every Setup Has a Page'),
       el('h1', {}, 'Models & Compare Matrix'),
       el('p', { class: 'sub-copy' }, 'Every tested model and serving configuration with dynamically generated suite columns and strictly separated Agent-Run vs Short-Benchmark speeds. Click any model to open its Detail Drawer.'))));
 
@@ -204,10 +204,10 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
       const btn = el('button', {
         type: 'button',
         class: 'sort-btn',
-        'aria-sort': active ? (state.dir === 'asc' ? 'ascending' : 'descending') : 'none',
       }, label, active ? (state.dir === 'asc' ? ' ▲' : ' ▼') : '');
       btn.addEventListener('click', () => setSort(key));
-      return el('th', { class: cls }, btn);
+      // aria-sort belongs on the header cell, not the button inside it.
+      return el('th', { class: cls, 'aria-sort': active ? (state.dir === 'asc' ? 'ascending' : 'descending') : 'none' }, btn);
     };
 
     const thead = el('thead', {}, el('tr', {},
@@ -225,6 +225,7 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
       const ag = sp.agent_run;
       const sb = sp.short_benchmark;
       const sm = scoreIndex.get(m.id) || new Map();
+      const runCount = store.runsForModel(m.id).length;
 
       const btn = el('button', { type: 'button', class: 'btn-link', style: { fontSize: '0.88rem' } }, shortLabel(m, 30));
       btn.addEventListener('click', () => onSelectModel(m.id, btn));
@@ -237,13 +238,16 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
             m.uncensored ? kindChip('uncensored', 'cat-unc') : null,
             m.vision && m.vision.supported ? kindChip('Vision', 'cat-vision') : null),
           el('span', { class: 'muted', style: { fontSize: '0.73rem' } },
-            [m.quant, m.engine].filter(Boolean).join(' · ') || m.arch || '—')));
+            [m.quant, m.engine].filter(Boolean).join(' · ') || m.arch || '—'),
+          runCount === 0 ? el('span', { class: 'muted', style: { fontSize: '0.72rem', fontStyle: 'italic' } }, 'no graded runs yet') : null));
 
       const speedCell = (slot, kind) => {
         if (!slot || slot.tok_s_median == null) return el('span', { class: 'muted' }, '—');
         return el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
           el('span', {}, `${fmt(slot.tok_s_median, 1)} tok/s`),
           el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(slot.ttft_s_median)}`),
+          slot.decode_tok_s != null && Number.isFinite(Number(slot.decode_tok_s))
+            ? el('span', { class: 'muted', style: { fontSize: '0.68rem' } }, `decode ${fmt(slot.decode_tok_s, 1)} tok/s`) : null,
           rateChip(kind));
       };
 

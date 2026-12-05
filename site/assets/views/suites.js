@@ -5,7 +5,7 @@
 
 import {
   el, clear, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, firstSentence, shortLabel, revealList,
+  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, firstSentence, shortLabel, revealList, decodeFigure,
 } from '../dom.js';
 import { struggleBeeswarm, factPips, pairDumbbell, parallelBars } from '../charts.js';
 import { openViewer } from '../viewer.js';
@@ -40,7 +40,7 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
       el('h1', {}, 'Test Suites'),
       el('p', { class: 'sub-copy' }, 'Driven directly by manifest.suites[]. Filter by harness, verdict, and canon vs sweep tier across all 12 benchmark suites.'))));
 
-  const suiteTabs = el('div', { class: 'pill-bar', role: 'tablist', 'aria-label': 'Benchmark suites' });
+  const suiteTabs = el('div', { class: 'pill-bar', role: 'group', 'aria-label': 'Benchmark suites' });
   const bodyMount = el('div', {});
   container.append(suiteTabs, bodyMount);
   mount.appendChild(container);
@@ -48,18 +48,23 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
   function renderTabs() {
     clear(suiteTabs);
     for (const s of suites) {
+      const active = s.id === activeSuiteId;
       const b = el('button', {
         type: 'button',
-        class: 'pill',
-        role: 'tab',
-        'aria-selected': String(s.id === activeSuiteId),
-        'aria-pressed': String(s.id === activeSuiteId),
+        class: `pill${active ? ' active' : ''}`,
+        'aria-current': active ? 'true' : null,
       }, `T${s.number} · ${s.short_name}`, el('span', { class: 'cnt' }, String((s.counts && s.counts.total) || 0)));
       b.addEventListener('click', () => {
         activeSuiteId = s.id;
         state.harness = 'all';
         state.status = 'all';
-        renderTabs();
+        // Update the current marker in place rather than rebuilding the bar, so focus stays put.
+        for (const child of suiteTabs.children) {
+          const on = child === b;
+          child.classList.toggle('active', on);
+          if (on) child.setAttribute('aria-current', 'true');
+          else child.removeAttribute('aria-current');
+        }
         renderSuiteBody();
       });
       suiteTabs.appendChild(b);
@@ -245,17 +250,33 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
           const mt = r.metrics || {};
           const sp = r.speed || {};
           const sc = r.score || {};
+          // Data stores Test 3 facts as "14/14" strings (or numbers). Normalise at the call site
+          // so pips, text, and the accessible label all agree.
+          const factCount = (value, fallbackMax) => {
+            if (typeof value === 'number' && Number.isFinite(value)) return { got: value, max: fallbackMax };
+            if (typeof value === 'string') {
+              const m = value.trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+              if (m) return { got: Number(m[1]), max: Number(m[2]) };
+              const n = Number(value);
+              if (Number.isFinite(n)) return { got: n, max: fallbackMax };
+            }
+            return { got: null, max: fallbackMax };
+          };
+          const mcp = factCount(mt.mcp_facts, 14);
+          const api = factCount(mt.api_facts, 14);
+          const rubric = factCount(sc.value, sc.max || 12);
           return el('div', { class: 't3-row' },
             el('span', { class: 't3-sub' }, r.sub_suite || 'T3'),
             verdictChip(r.status),
-            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'MCP ', factPips(mt.mcp_facts, 14), ` ${fmt(mt.mcp_facts, 0)}/14`),
-            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'API ', factPips(mt.api_facts, 14, 'api'), ` ${fmt(mt.api_facts, 0)}/14`),
-            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'Rubric ', factPips(sc.value, sc.max || 12, 'rubric'), ` ${fmt(sc.value, 0)}/${sc.max || 12}`),
+            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'MCP ', factPips(mcp.got, mcp.max, '', 'MCP facts'), ` ${mcp.got ?? '—'}/${mcp.max}`),
+            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'API ', factPips(api.got, api.max, 'api', 'API facts'), ` ${api.got ?? '—'}/${api.max}`),
+            el('span', { class: 'mono', style: { fontSize: '0.75rem' } }, 'Rubric ', factPips(rubric.got, rubric.max, 'rubric', 'Rubric'), ` ${rubric.got ?? '—'}/${rubric.max}`),
             mt.judgement_right != null
               ? verdictChip(mt.judgement_right ? 'pass' : 'fail', mt.judgement_right ? 'Judge OK' : 'Judge Wrong')
               : null,
             el('span', { class: 'mono muted', style: { fontSize: '0.74rem', marginLeft: 'auto' } },
-              `${fmtTokS(sp.tok_s)} · TTFT ${fmtTtft(sp.ttft_s)} · ${fmtDuration(sp.wall_s)}`),
+              `${fmtTokS(sp.tok_s)} · TTFT ${fmtTtft(sp.ttft_s)} · ${fmtDuration(sp.wall_s)}`,
+              decodeFigure(sp) ? [' · ', decodeFigure(sp)] : null),
             r.note ? el('details', { class: 'fold', style: { flexBasis: '100%', marginTop: '2px' } },
               el('summary', {}, 'Grader note'),
               el('p', {}, r.note)) : null);
@@ -389,6 +410,7 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
           el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
             el('span', {}, fmtTokS(sp.tok_s)),
             el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(sp.ttft_s)}`),
+            decodeFigure(sp),
             rateChip(sp.rate_kind || suite.rate_kind_default || 'agent-run'))),
         el('td', { 'data-label': 'Wall', class: 'num' }, fmtDuration(sp.wall_s))));
     }

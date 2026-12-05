@@ -1,12 +1,15 @@
-# site/data: the data behind the page
+# data-src: legacy build inputs (not deployed)
 
-`bakeoff.json` is the only file the page reads. `site/index.html` and `site/assets/*.js` are a renderer: every
-number, list, chart, chip and count on the page is derived from this file at load time, so adding a run, a model, a
-finding, a test or a one-shot result needs **no HTML, CSS or JS change**. Rebuild the file, publish, done.
+These files feed the legacy single-file snapshot `data-src/bakeoff.json`. They are **build inputs only** and live
+outside `site/`, so the Pages workflow never publishes them. The current v2 site renders `site/data/v2/*.json`
+(see [docs/site-v2-architecture.md](../docs/site-v2-architecture.md)).
+
+`bakeoff.json` is the legacy `bakeoff-site/1` snapshot. `site/index.html` and `site/assets/*.js` are a renderer for the
+v2 JSON; every number, list, chart, chip and count on the page is derived from `site/data/v2/*.json` at load time.
 
 ```
-python3 -I site/tools/build_data.py        # rebuilds bakeoff.json, copies frames into site/frames/ and the live pieces into site/live/
-node site/tools/check_site.mjs             # proves the page's derivations run on the new file (CI runs this too)
+python3 -I site/tools/build_data.py        # rebuilds data-src/bakeoff.json, copies frames into site/frames/ and the live pieces into site/live/
+node site/tools/check_site.mjs             # proves the page's derivations run on the v2 data (CI runs this too)
 bash site/tools/render_smoke.sh            # local only: renders the real file and every mutated copy in headless Chromium
 ```
 
@@ -17,7 +20,7 @@ bash site/tools/render_smoke.sh            # local only: renders the real file a
 | `reports/dashboard/data.json` | `generated`, `hardware`, `caveats`, `picks` (from `recs`), `timeline`, `events` (results only, latest 80), `models`, `runs`, `test3`, `ab` |
 | the build itself | `built`, the time `build_data.py` ran; shown next to `generated` so readers can see the run table is older than the findings |
 | `oneshots/{orrery,pagoda}/grades.tsv` + `*/frames/*.webp` + the model's own file | `oneshots.orrery`, `oneshots.pagoda`: frames are copied to `site/frames/`, and the model's own file, byte for byte, to `site/live/<set>/<case>/page.html` or `orrery.svg` (`live` field) |
-| `site/data/curated.json` (hand-written) | `title`, `tagline`, `tests`, `findings`, `links` |
+| `data-src/curated.json` (hand-written) | `title`, `tagline`, `tests`, `findings`, `links` |
 
 Everything that is prose on the page and *not* in this file is a one-line chapter lede, the method note or the security
 note in the footer; they stay true whatever the data says. Long text from the file (grader notes, trade-offs, finding
@@ -81,7 +84,7 @@ Fields marked *opt* may be missing or `null`. Types are what the page expects; i
 | `schema` | str | `bakeoff-site/1`. |
 | `generated` | str, opt | When the newest source data was taken: history.json's `generated` when set, else the dashboard's. Shown under the hero stats. |
 | `built` | str, opt | When this file was built, shown next to `generated` with the newest run and finding dates. |
-| `title`, `tagline` | str | Hero title and one-line pitch (from `curated.json`). |
+| `title`, `tagline` | str | Hero title and one-line pitch (from `data-src/curated.json`). |
 | `links` | object | `repo`, `cards`, `method`, `conclusions`, `log`: repository URLs for the footer. Extra keys are shown too. |
 | `hardware` | object of str | Spec plate. Any key renders; `gpu` also labels the sun of the orrery. |
 | `caveats` | list of str | Shown in full in the last section. Never drop these. |
@@ -197,10 +200,10 @@ engines give the ×gain shown next to the model.
 
 ## Recipes
 
-**Add a finding.** Append an object to `findings` in `curated.json` (newest first), with at least `date`, `title`,
+**Add a finding.** Append an object to `findings` in `data-src/curated.json` (newest first), with at least `date`, `title`,
 `kind`, `summary`; add `metrics` with `before: null` for numbers that have no baseline. Rebuild.
 
-**Add a test.** Append to `tests` in `curated.json` with a unique `id`, the `number` that runs will carry, `name`,
+**Add a test.** Append to `tests` in `data-src/curated.json` with a unique `id`, the `number` that runs will carry, `name`,
 `kind`, `what`, `graded`. The card appears at once with its run count (0 until runs arrive). Runs of a test that is
 *not* in the catalogue still show up, as "Test N: appears in the results but is not described yet".
 
@@ -209,7 +212,7 @@ run whose `model` has no entry in `models` still renders (grey, family "Unknown"
 its family colour and label.
 
 **Add a one-shot set.** Put a `grades.tsv` and frames under `oneshots/<set>/`, register the set in `build_data.py`'s
-`oneshots` call, and describe its test in `curated.json`. The gallery, the set summary cards and the test filter pick
+`oneshots` call, and describe its test in `data-src/curated.json`. The gallery, the set summary cards and the test filter pick
 it up without page changes. Its pieces will *not* be playable until the live allow-list in `data.js` (`LIVE_RE`) and
 the checker's cases know the new set name and file name: that is deliberate, a new kind of file should be looked at
 before the site serves it.

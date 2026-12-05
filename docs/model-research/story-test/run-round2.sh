@@ -1,10 +1,10 @@
 #!/bin/bash
 # Story test round 2 (operator 2026-10-08): a generic prompt (setting, an AI protagonist, story shape and pace only),
 # two independent stories per model, no edit step. Thinking capped at 12,432 tokens as in round 1.
-# Kept as it ran on Saturn from ~/stories/round2, beside ../tools/story_test.py (the story_test.py in this folder) and
+# Kept from the round-2 run, beside story_test.py in this folder and
 # a request-draft.json that wraps prompts/round2-prompt.txt as the single user message with max_tokens 20000.
 cd "$(dirname "$0")"
-T="ssh -o HostKeyAlias=titan 192.0.2.62"
+T="ssh ${LAB_HOST:?set LAB_HOST to the lab box ssh target}"
 $T '~/bin/gpu-lease acquire bakeoff "story test round 2 (operator): orcasaq, qwen3.8-27b-vllm, orcarouter flash-next, two stories each"' || exit 1
 run() {  # model extra-json
   for i in 1 2; do STORY_BASE=$PWD python3 -u ../tools/story_test.py "$1" "$1/run$i" draft "$2"; done

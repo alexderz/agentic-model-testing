@@ -5,7 +5,7 @@
 
 import {
   el, clear, isOrreryImgUrl, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtTokS, fmtTtft, firstSentence, shortLabel, revealList,
+  fmt, fmtTokS, fmtTtft, firstSentence, shortLabel, revealList, decodeFigure,
 } from '../dom.js';
 import { petalScore, pairDumbbell } from '../charts.js';
 import { openViewer } from '../viewer.js';
@@ -129,7 +129,8 @@ export function renderShowcaseCard(item, pool, idx, store, { onSelectModel, imgO
       el('div', { class: 'shot-speed' },
         rateChip(sp.rate_kind || (item.set.startsWith('agent-') || item.set === 'labyrinth' ? 'agent-run' : 'one-shot')),
         el('span', {}, fmtTokS(sp.tok_s)),
-        el('span', {}, `TTFT ${fmtTtft(sp.ttft_s)}`)),
+        el('span', {}, `TTFT ${fmtTtft(sp.ttft_s)}`),
+        decodeFigure(sp)),
       shortNote
         ? (hasLongNote
             ? el('details', { class: 'fold' },

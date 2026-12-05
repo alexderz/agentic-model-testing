@@ -4,9 +4,9 @@
 Reads:
   1. Repo historical baselines (zero data loss):
      - reports/dashboard/data.json
-     - site/data/history.json
-     - site/data/curated.json
-     - site/data/deep.json
+     - data-src/history.json   (legacy build inputs, deliberately outside the deploy)
+     - data-src/curated.json
+     - data-src/deep.json
      - oneshots/*/grades.tsv + existing site/frames/ & site/live/
   2. Curated deterministic overlay:
      - site/data/curation.json
@@ -42,9 +42,22 @@ import sys
 from typing import Any
 
 SCHEMA_VERSION = "2.0.0"
+# Model ids proven hosted by lab telemetry (endpoint/provider/driver mode). Filled
+# during run merging and consumed when model records are built.
+HOSTED_MODELS: set[str] = set()
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SITE_DIR = os.path.join(REPO_ROOT, "site")
 V2_DIR = os.path.join(SITE_DIR, "data", "v2")
+DATA_SRC_DIR = os.path.join(REPO_ROOT, "data-src")
+
+
+def repo_data_file(name: str) -> str:
+    """Legacy build inputs moved from site/data/ to data-src/; accept either layout."""
+    for base in (DATA_SRC_DIR, os.path.join(SITE_DIR, "data")):
+        p = os.path.join(base, name)
+        if os.path.isfile(p):
+            return p
+    return os.path.join(SITE_DIR, "data", name)
 REPO_URL = "https://github.com/alexderz/agentic-model-testing"
 REPO_BLOB = REPO_URL + "/blob/main/"
 SLUG_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
@@ -61,7 +74,11 @@ PALETTE_BLOCKS = frozenset({
 
 ALLOWED_EXTERNAL_URL_RES = (
     re.compile(r"^https?://(?:www\.)?w3\.org(?:/|$)", re.I),
-    re.compile(r"^https://cdn\.jsdelivr\.net/npm/three(?:@|/)", re.I),
+    # Static asset CDNs used by model-authored pages inside the opaque-origin sandbox
+    # (three.js, pinned texture packs). The frame has no same-origin access and no referrer.
+    re.compile(r"^https://cdn\.jsdelivr\.net(?:/|$)", re.I),
+    re.compile(r"^https://fonts\.googleapis\.com(?:/|$)", re.I),
+    re.compile(r"^https://fonts\.gstatic\.com(?:/|$)", re.I),
 )
 
 
@@ -89,7 +106,7 @@ _TOK_T12_C = r"\b" + _d(116, 97, 120) + r"[\s_-]*(?:return|form|1040|w2|w-2|sche
 PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("surname", re.compile(_TOK_SURNAME, re.I)),
     ("user-dot", re.compile(re.escape(_TOK_USER_PREFIX), re.I)),
-    ("host-s-prefix", re.compile(_TOK_HOST_S + r"-(?!orbit|ring|rings|body|planet|arm|gear|grad|glow|group|label|track|system|pivot|spin|rot|disk|disc|shadow|sphere|band|path|g\b|el\b)", re.I)),
+    ("host-s-prefix", re.compile(_TOK_HOST_S + r"-(?!orbit|ring|rings|body|planet|arm|gear|grad|glow|group|label|track|system|pivot|spin|rot|disk|disc|shadow|sphere|band|path|anim|g\b|el\b)", re.I)),
     ("host-s-context", re.compile(r"\b(?:on|via|from)\s+" + _TOK_HOST_S + r"\b|" + _TOK_HOST_S + r"\s+(?:proxy|sandbox|host|disk|nvme|nas)", re.I)),
     ("host-t", re.compile(r"\b" + _TOK_HOST_T + r"\b(?!\s*(?:v\b|xp\b|rtx\b|black\b|moon))", re.I)),
     ("host-p", re.compile(r"\b" + _TOK_HOST_P + r"\b", re.I)),
@@ -101,7 +118,7 @@ PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("mesh-100", re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b")),
     ("srv-path", re.compile(re.escape(_TOK_SRV_DIR))),
     ("var-home", re.compile(re.escape(_TOK_VAR_HOME))),
-    ("home-path", re.compile(re.escape(_TOK_HOME_DIR) + r"(?!operator)")),
+    ("home-path", re.compile(r"(?<![\w/])" + re.escape(_TOK_HOME_DIR) + r"(?!operator)")),
     ("nas-ref", re.compile(r"\b" + re.escape(_TOK_NAS_PFX))),
     ("ticket-id", re.compile(r"\b" + _TOK_TKT + r"-\d+\b")),
     ("forbidden-suite", re.compile(_TOK_T12_A, re.I)),
@@ -111,31 +128,44 @@ PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("secret-assign", re.compile(r"(?i)(?:api[_-]?key|secret|bearer)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{20,}")),
 ]
 
-# Contextual host-name sanitizer regexes (never strips planet names in orrery descriptions)
-_SAN_RULES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b" + _TOK_TKT + r"-\d+\b\s*[:;,-]?\s*"), ""),
-    (re.compile(r"\(app fault\s*\)"), "(app fault)"),
-    (re.compile(r"\b" + _TOK_HOST_S + r"\s+proxy\b", re.I), "client proxy"),
-    (re.compile(r"\bon\s+" + _TOK_HOST_S + r"\b", re.I), "on local host"),
-    (re.compile(r"\b" + _TOK_HOST_S + r"-[A-Za-z0-9._-]+", re.I), "host-case"),
-    (re.compile(r"\b" + _TOK_HOST_T + r"\b(?!\s*(?:v\b|xp\b|rtx\b|black\b|moon))", re.I), "GPU host"),
-    (re.compile(r"\b" + _TOK_HOST_P + r"\b", re.I), "remote host"),
-    (re.compile(r"\b" + _TOK_BOT_I + r"\b"), "lab assistant"),
-    (re.compile(r"\b" + _TOK_SURNAME + r"\b", re.I), "operator"),
-    (re.compile(r"\b" + re.escape(_TOK_USER_PREFIX) + r"[A-Za-z0-9_-]*", re.I), "operator"),
-    (re.compile(r"\b(?:lan|vpn)\.example\b", re.I), "local"),
-    (re.compile(r"\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip"),
-    (re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip"),
-    (re.compile(r"\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip"),
-    (re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip"),
-    (re.compile(re.escape(_TOK_SRV_DIR) + r"[^\s,;)'\"]*"), "lab-path"),
-    (re.compile(re.escape(_TOK_VAR_HOME) + r"[^\s,;)'\"]*"), "home-path"),
-    (re.compile(re.escape(_TOK_HOME_DIR) + r"(?!operator)[^\s,;)'\"]*"), "home-path"),
-    (re.compile(r"\b" + re.escape(_TOK_NAS_PFX) + r"[A-Za-z0-9._/-]+"), "canon"),
-    (re.compile(r"\bresults-probes/[A-Za-z0-9._/-]+"), "probe-record"),
-    (re.compile(r"\btmp/[A-Za-z0-9._/-]+"), "archive-ref"),
-    (re.compile(_TOK_T12_A, re.I), "redacted-suite"),
-    (re.compile(_TOK_T12_B, re.I), "redacted-dir"),
+# Astronomical context words. Host-name redaction must never rewrite real astronomy
+# ("on Saturn, rings and moons" is a legitimate sentence, not a host mention).
+_ASTRO_WORDS = ("ring", "planet", "orbit", "orrery", "solar", "asteroid", "sidereal", "moon", "gear")
+
+
+def _astro_context(text: str, start: int, end: int, window: int = 32) -> bool:
+    ctx = text[max(0, start - window):min(len(text), end + window)].lower()
+    return any(w in ctx for w in _ASTRO_WORDS)
+
+
+# Contextual host-name sanitizer regexes. Third element marks rules that must be
+# skipped when the match sits in astronomical prose (orrery notes, planet text).
+_SAN_RULES: list[tuple[re.Pattern[str], str, bool]] = [
+    (re.compile(r"\b" + _TOK_TKT + r"-\d+\b\s*[:;,-]?\s*"), "", False),
+    (re.compile(r"\(app fault\s*\)"), "(app fault)", False),
+    (re.compile(r"\b" + _TOK_HOST_S + r"\s+proxy\b", re.I), "client proxy", True),
+    (re.compile(r"\bon\s+" + _TOK_HOST_S + r"\b", re.I), "on local host", True),
+    (re.compile(r"\b" + _TOK_HOST_S + r"-[A-Za-z0-9._-]+", re.I), "host-case", True),
+    (re.compile(r"\b" + _TOK_HOST_T + r"\b(?!\s*(?:v\b|xp\b|rtx\b|black\b|moon))", re.I), "GPU host", True),
+    (re.compile(r"\b" + _TOK_HOST_P + r"\b", re.I), "remote host", True),
+    (re.compile(r"\b" + _TOK_BOT_I + r"\b"), "lab assistant", False),
+    (re.compile(r"\b" + _TOK_SURNAME + r"\b", re.I), "operator", False),
+    (re.compile(r"\b" + re.escape(_TOK_USER_PREFIX) + r"[A-Za-z0-9_-]*", re.I), "operator", False),
+    (re.compile(r"\b(?:lan|vpn)\.example\b", re.I), "local", False),
+    (re.compile(r"\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip", False),
+    (re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip", False),
+    (re.compile(r"\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip", False),
+    (re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?::\d+)?\b"), "local-ip", False),
+    (re.compile(re.escape(_TOK_SRV_DIR) + r"[^\s,;)'\"]*"), "lab path", False),
+    (re.compile(re.escape(_TOK_VAR_HOME) + r"[^\s,;)'\"]*"), "home path", False),
+    (re.compile(r"(?<![\w/])" + re.escape(_TOK_HOME_DIR) + r"(?!operator)[^\s,;)'\"]*"), "home path", False),
+    (re.compile(r"\b" + re.escape(_TOK_NAS_PFX) + r"[A-Za-z0-9._/-]+"), "canon", False),
+    (re.compile(r"\bresults-probes/[A-Za-z0-9._/-]+"), "the case's audit record", False),
+    # Temporary paths: only an absolute /tmp/... or a leading tmp/ token. Never
+    # touch "attempt/tmp/file" style prose where tmp/ is part of another token.
+    (re.compile(r"(?<![\w/])(?:/tmp|tmp)/[^\s,;)'\"]*"), "a temporary path", False),
+    (re.compile(_TOK_T12_A, re.I), "redacted-suite", False),
+    (re.compile(_TOK_T12_B, re.I), "redacted-dir", False),
 ]
 
 
@@ -152,8 +182,11 @@ def sanitize_text(text: str | None) -> str | None:
     s = str(text).strip()
     if not s:
         return None
-    for rx, repl in _SAN_RULES:
-        s = rx.sub(repl, s)
+    for rx, repl, guard in _SAN_RULES:
+        if guard:
+            s = rx.sub(lambda m: m.group(0) if _astro_context(s, m.start(), m.end()) else repl, s)
+        else:
+            s = rx.sub(repl, s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     s = re.sub(r"\(\s*\)", "", s).strip()
     return s or None
@@ -162,14 +195,13 @@ def sanitize_text(text: str | None) -> str | None:
 def scan_privacy(text: str, allow_planet_saturn: bool = True, is_orrery_svg: bool = False) -> list[tuple[str, str]]:
     hits: list[tuple[str, str]] = []
     for name, rx in PRIVACY_PATTERNS:
-        if is_orrery_svg and name == "host-p":
+        if is_orrery_svg and name in ("host-p", "host-s-prefix"):
             continue
         for m in rx.finditer(text):
             val = m.group(0)
-            if allow_planet_saturn and name == "host-s-context":
-                # Extra guard: never flag astronomical prose like "rings on Saturn"
-                ctx = text[max(0, m.start() - 16):min(len(text), m.end() + 16)].lower()
-                if "ring" in ctx or "planet" in ctx or "orbit" in ctx:
+            if allow_planet_saturn and name in ("host-s-context", "host-s-prefix", "host-t", "host-p"):
+                # Never flag astronomical prose like "rings on Saturn" or "Titan, a moon of Saturn".
+                if _astro_context(text, m.start(), m.end()):
                     continue
             hits.append((name, val))
             if len(hits) >= 10:
@@ -252,6 +284,27 @@ def parse_tsv_text(raw: str, skip_dup_headers: bool = True) -> list[dict[str, st
             row[col] = parts[idx].strip() if idx < len(parts) else ""
         rows.append(row)
     return rows
+
+
+def dedup_grade_rows(rows: list[dict[str, str]], normalize=None) -> list[dict[str, str]]:
+    """Keep the highest-information row per case id (ties broken by the later row).
+
+    Test 7 grade append logs repeat cases across re-grades; publishing both the stale and
+    the final row would double-count a run.
+    """
+    best: dict[str, tuple[int, int, dict[str, str]]] = {}
+    for idx, r in enumerate(rows):
+        raw = r.get("case") or r.get("row")
+        if not raw:
+            continue
+        cid = normalize(raw) if normalize else raw
+        info_score = sum(1 for v in r.values() if v and v not in ("-", "0"))
+        if num(r.get("total")) is not None:
+            info_score += 5
+        prev = best.get(cid)
+        if prev is None or (info_score, idx) >= (prev[0], prev[1]):
+            best[cid] = (info_score, idx, r)
+    return [r for _, (_, _, r) in sorted(best.items())]
 
 
 def normalize_model_id(raw: str | None) -> str | None:
@@ -487,6 +540,35 @@ def read_ssd_telemetry(lab_dir: str | None, suite_id: str, case_id: str) -> dict
     mmd = _safe_json("mm-driver.json") or _safe_json("driver.json")
     meta = _safe_json("meta.json")
     hid = _safe_json("harness-identity.json")
+
+    # Hosted-endpoint detection: local runs carry no endpoint/provider in meta.json,
+    # while hosted runs name an upstream API (OpenRouter, subq, ...) or driver mode.
+    hosted = False
+    hosted_provider = None
+    if mmd:
+        hj = mmd.get("hosted")
+        if isinstance(hj, dict):
+            hosted = True
+            if hj.get("upstream"):
+                hosted = True
+            mm_raw = hj.get("model")
+            if isinstance(mm_raw, dict):
+                hosted_provider = mm_raw.get("canonical_slug")
+        elif str(mmd.get("mode") or "").lower() == "hosted":
+            hosted = True
+    if meta:
+        ep = str(meta.get("endpoint") or "").strip()
+        pr = meta.get("provider")
+        if ep and not re.match(r"^https?://(?:localhost|127\.|0\.0\.0\.0|\[::1\])", ep, re.I):
+            hosted = True
+        if pr:
+            hosted = True
+        if hosted and not hosted_provider:
+            hosted_provider = str(pr) if pr else ep or None
+    if hosted:
+        out["hosted"] = True
+        if hosted_provider:
+            out["hosted_provider"] = str(hosted_provider)
 
     # Extract model
     model = None
@@ -782,6 +864,20 @@ def is_safe_live_content(text: str, is_orrery_svg: bool = False) -> tuple[bool, 
     return True, None
 
 
+_SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def safe_case_dir(base_dir: str, case_id: str) -> str | None:
+    """Return base_dir/case_id only when case_id is a plain slug and stays inside base_dir."""
+    if not case_id or not _SAFE_CASE_ID_RE.fullmatch(case_id) or ".." in case_id:
+        return None
+    base_real = os.path.realpath(base_dir)
+    target = os.path.realpath(os.path.join(base_real, case_id))
+    if not (target == base_real or target.startswith(base_real + os.sep)):
+        return None
+    return target
+
+
 def sync_visual_assets_for_case(
     lab_dir: str | None,
     suite_id: str,
@@ -793,12 +889,18 @@ def sync_visual_assets_for_case(
 ) -> tuple[list[str], str | None]:
     """Return (frames_rel_urls, live_rel_url). Preserves existing site/frames & site/live; safely syncs new ones from SSD."""
     live_filename = "page.html" if set_name.endswith("pagoda") else "orrery.svg"
-    frame_dir = os.path.join(SITE_DIR, "frames", set_name, case_id)
-    live_dst = os.path.join(SITE_DIR, "live", set_name, case_id, live_filename)
+    frames_root = safe_case_dir(os.path.join(SITE_DIR, "frames", set_name), case_id)
+    live_root = safe_case_dir(os.path.join(SITE_DIR, "live", set_name), case_id)
+    repo_root_dir = safe_case_dir(os.path.join(REPO_ROOT, "oneshots", set_name), case_id)
+    if frames_root is None or live_root is None:
+        warnings.append(f"skip media {set_name}/{case_id}: unsafe case id")
+        return [], None
+    frame_dir = frames_root
+    live_dst = os.path.join(live_root, live_filename)
 
     # 1. Also preserve/copy from repo oneshots/<set>/<case>/ if present and not yet in site/
-    repo_case_dir = os.path.join(REPO_ROOT, "oneshots", set_name, case_id)
-    if not skip_media and os.path.isdir(repo_case_dir):
+    repo_case_dir = repo_root_dir
+    if not skip_media and repo_case_dir and os.path.isdir(repo_case_dir):
         for wp in sorted(glob.glob(os.path.join(repo_case_dir, "frames", "*.webp"))):
             dst = os.path.join(frame_dir, os.path.basename(wp))
             if not os.path.isfile(dst):
@@ -892,10 +994,13 @@ def sync_labyrinth_for_case(
     stats: dict[str, int],
     warnings: list[str],
 ) -> tuple[str | None, dict[str, Any] | None]:
-    dst = os.path.join(SITE_DIR, "live", "labyrinth", case_id, "labyrinth.json")
+    dst = None
+    lab_root = safe_case_dir(os.path.join(SITE_DIR, "live", "labyrinth"), case_id)
     rel = f"live/labyrinth/{case_id}/labyrinth.json"
-    if not re.fullmatch(r"live/labyrinth/[A-Za-z0-9._-]+/labyrinth\.json", rel) or ".." in rel:
+    if lab_root is None or not re.fullmatch(r"live/labyrinth/[A-Za-z0-9._-]+/labyrinth\.json", rel) or ".." in rel:
+        warnings.append(f"skip labyrinth {case_id}: unsafe case id")
         return None, None
+    dst = os.path.join(lab_root, "labyrinth.json")
 
     # Check existing synced file first
     if os.path.isfile(dst):
@@ -1166,6 +1271,7 @@ def build_model_record(
     baseline: dict[str, Any] | None,
     override: dict[str, Any] | None,
     cards: dict[str, str],
+    hosted_hint: bool = False,
 ) -> dict[str, Any]:
     b = baseline or {}
     o = override or {}
@@ -1208,10 +1314,22 @@ def build_model_record(
     )
     if "hosted" in o:
         hosted = bool(o["hosted"])
+    elif hosted_hint:
+        hosted = True
 
     inf_gpu, inf_place = infer_gpu_and_placement(model_id, family, hosted)
-    gpu_profile = o.get("gpu_profile") or inf_gpu
-    placement = o.get("placement") or inf_place
+    if "gpu_profile" in o:
+        gpu_profile = o["gpu_profile"]
+    elif hosted:
+        gpu_profile = None
+    else:
+        gpu_profile = inf_gpu
+    if "placement" in o:
+        placement = o["placement"]
+    elif hosted:
+        placement = "hosted"
+    else:
+        placement = inf_place
     if placement not in ("vram", "hybrid-ram", "cpu-offload", "hosted", None):
         placement = None
 
@@ -1283,6 +1401,8 @@ def make_empty_run(
         "speed": {
             "rate_kind": rate_kind,
             "tok_s": None,
+            "decode_tok_s": None,
+            "decode_source": None,
             "ttft_s": None,
             "ttft_p90_s": None,
             "prefill_tok_s": None,
@@ -1339,13 +1459,23 @@ def infer_model_from_case(case_id: str, known_models: set[str]) -> str:
 
 
 def parse_note_rates(note: str | None) -> dict[str, Any]:
-    """Extract tok/s, TTFT, wall_s from structured lab notes when telemetry JSON is absent."""
+    """Extract tok/s, TTFT, wall_s from structured lab notes when telemetry JSON is absent.
+
+    A free-text "at N tok/s" is only accepted as this run's whole-run rate when the note
+    says so ("over the run"). Anything else (a comparison run's rate earlier in the
+    prose) is ignored; explicitly labelled decode rates land in ``decode_tok_s``.
+    """
     if not note:
         return {}
     out: dict[str, Any] = {}
-    m_tok = re.search(r"(?:decode\s+|at\s+)(\d+(?:\.\d+)?)\s*tok/s", note, re.I)
-    if m_tok:
-        out["tok_s"] = float(m_tok.group(1))
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*tok/s", note, re.I):
+        window = note[max(0, m.start() - 70):min(len(note), m.end() + 70)].lower()
+        if re.search(r"over\s+the\s+run|whole[- ]run|end[- ]to[- ]end", window):
+            out["tok_s"] = float(m.group(1))
+            break
+    m_dec = re.search(r"\bdecode\s+(\d+(?:\.\d+)?)\s*tok/s", note, re.I)
+    if m_dec:
+        out["decode_tok_s"] = float(m_dec.group(1))
     m_ttft = re.search(r"TTFT\s+(\d+(?:\.\d+)?)(?:\s*/\s*(\d+(?:\.\d+)?))?\s*s?", note, re.I)
     if m_ttft:
         out["ttft_s"] = float(m_ttft.group(1))
@@ -1364,14 +1494,35 @@ def parse_note_rates(note: str | None) -> dict[str, Any]:
     return out
 
 
+def t2_status(
+    builds: bool,
+    init_ok: bool,
+    tool_call: str,
+    tools_n: int | None,
+    tests_pass: int | None,
+    note: str | None,
+) -> str:
+    """Test 2 verdict. A note that admits an incomplete build or a zero-test run vetoes PASS."""
+    tc = (tool_call or "").lower()
+    pass_veto = (
+        bool(re.search(r"incomplete|not pass|rc=101", note or "", re.I))
+        or bool(re.search(r"\bTIMEOUT\b", note or ""))
+        or (tests_pass is not None and tests_pass == 0)
+    )
+    if builds and init_ok and tc == "yes" and not pass_veto:
+        return "pass"
+    if builds and (init_ok or (tools_n and tools_n > 0) or tc.startswith("responded")):
+        return "partial"
+    return "fail"
+
+
 def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation: CurationEngine) -> None:
     if not tel:
         return
     sp = run["speed"]
-    if tel.get("tok_s") is not None and (sp["tok_s"] is None or tel.get("rate_source") == "proxy"):
-        sp["tok_s"] = tel["tok_s"]
-        if tel.get("rate_source"):
-            sp["rate_source"] = tel["rate_source"]
+    if tel.get("hosted"):
+        HOSTED_MODELS.add(run["model_id"])
+    # Latency / volume fill-ins first: the whole-run rate is derived from these.
     if tel.get("ttft_s") is not None and sp["ttft_s"] is None:
         sp["ttft_s"] = tel["ttft_s"]
     if tel.get("ttft_p90_s") is not None and sp["ttft_p90_s"] is None:
@@ -1382,6 +1533,23 @@ def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation:
         sp["wall_s"] = tel["wall_s"]
     if tel.get("tokens_out") is not None and sp["tokens_out"] is None:
         sp["tokens_out"] = tel["tokens_out"]
+    # A telemetry/proxy rate is a stream decode rate, never the canonical whole-run rate.
+    if tel.get("tok_s") is not None and sp.get("decode_tok_s") is None:
+        sp["decode_tok_s"] = tel["tok_s"]
+        sp["decode_source"] = tel.get("rate_source") or "telemetry"
+    # tok_s is the canonical whole-run rate: canon value wins; a null is filled from
+    # tokens_out/wall_s, and only as a last resort from the decode probe.
+    if sp["tok_s"] is None:
+        whole = None
+        if sp.get("tokens_out") and sp.get("wall_s") and sp["wall_s"] > 0:
+            whole = sp["tokens_out"] / sp["wall_s"]
+        if whole is not None:
+            sp["tok_s"] = round(whole, 2)
+            sp["rate_source"] = "wall-derived"
+        elif tel.get("tok_s") is not None:
+            sp["tok_s"] = tel["tok_s"]
+            if tel.get("rate_source"):
+                sp["rate_source"] = tel["rate_source"]
     if tel.get("harness_raw") and (run["harness"]["version"] is None or run["harness"]["raw"] is None):
         run["harness"] = curation.normalize_harness(tel["harness_raw"], run["suite_id"], run["id"])
     if tel.get("ctx") is not None and run["config"]["ctx"] is None:
@@ -1395,6 +1563,32 @@ def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation:
     for mk in ("turns", "tool_calls", "compactions"):
         if tel.get(mk) is not None and run["metrics"].get(mk) is None:
             run["metrics"][mk] = tel[mk]
+
+
+def enforce_whole_run_rates(runs: list[dict[str, Any]]) -> int:
+    """Keep agent-run tok_s honest: if the published rate does not reconcile with
+    tokens_out/wall_s (it is a decode/proxy measurement, not a whole-run rate), move
+    the old number to decode_tok_s and publish tokens_out/wall_s as tok_s.
+
+    Returns the number of rows rewritten.
+    """
+    fixed = 0
+    for r in runs:
+        sp = r["speed"]
+        if sp.get("rate_kind") != "agent-run":
+            continue
+        tok, out, wall = sp.get("tok_s"), sp.get("tokens_out"), sp.get("wall_s")
+        if tok is None or not out or not wall or wall <= 0:
+            continue
+        if abs(tok * wall - out) / out <= 0.35:
+            continue
+        if sp.get("decode_tok_s") is None:
+            sp["decode_tok_s"] = tok
+            sp["decode_source"] = sp.get("rate_source") or "canon"
+        sp["tok_s"] = round(out / wall, 2)
+        sp["rate_source"] = "wall-derived"
+        fixed += 1
+    return fixed
 
 
 def upsert_run(runs_map: dict[str, dict[str, Any]], new_run: dict[str, Any]) -> None:
@@ -1413,7 +1607,7 @@ def upsert_run(runs_map: dict[str, dict[str, Any]], new_run: dict[str, Any]) -> 
             if v is not None:
                 new_run["metrics"][k] = v
     # Preserve speed fields when new_run has None
-    for k in ("tok_s", "ttft_s", "ttft_p90_s", "prefill_tok_s", "wall_s", "tokens_out", "rate_source"):
+    for k in ("tok_s", "decode_tok_s", "decode_source", "ttft_s", "ttft_p90_s", "prefill_tok_s", "wall_s", "tokens_out", "rate_source"):
         if new_run["speed"].get(k) is None and old["speed"].get(k) is not None:
             new_run["speed"][k] = old["speed"][k]
     # Preserve config fields
@@ -1450,20 +1644,46 @@ def main() -> int:
     parser.add_argument("--repo-only", action="store_true", help="Rebuild solely from repo files without reading lab.")
     parser.add_argument("--timestamp", default=None, help="Explicit ISO8601 built_at timestamp for byte-identical runs.")
     parser.add_argument("--skip-media", action="store_true", help="Do not copy/convert new visual assets.")
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Explicitly permit a dataset smaller than the committed manifest (stamps manifest.partial=true).",
+    )
     args = parser.parse_args()
 
     lab_dir: str | None = None
-    if not args.repo_only and args.lab_dir and os.path.isdir(args.lab_dir):
-        lab_dir = os.path.abspath(args.lab_dir)
+    if args.repo_only:
+        sys.stderr.write(
+            "PARTIAL BUILD: --repo-only set. Lab canon TSVs, SSD telemetry and media are NOT read; "
+            "the output covers repo baselines only and must not overwrite a full dataset without --allow-partial.\n"
+        )
+    else:
+        lab_path = os.path.abspath(args.lab_dir) if args.lab_dir else None
+        if not lab_path or not os.path.isdir(lab_path) or not os.access(lab_path, os.R_OK):
+            sys.stderr.write(
+                "ERROR: lab dir "
+                + repr(args.lab_dir)
+                + " is missing or unreadable. Refusing to build a partial dataset from a lab-backed run.\n"
+                + "       Pass a readable --lab-dir, or use --repo-only for an explicit repo-only build.\n"
+            )
+            return 3
+        if not git_rev(lab_path):
+            sys.stderr.write(
+                "ERROR: lab dir "
+                + repr(lab_path)
+                + " has no readable canon ref (git show " + _CANON_REF + ":...). Refusing to build a partial dataset.\n"
+            )
+            return 3
+        lab_dir = lab_path
 
     built_at = args.timestamp or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     curation_raw = read_json(os.path.join(SITE_DIR, "data", "curation.json"))
     cur = CurationEngine(curation_raw)
 
     dash = read_json(os.path.join(REPO_ROOT, "reports", "dashboard", "data.json"))
-    hist = read_json(os.path.join(SITE_DIR, "data", "history.json"))
-    curated_v1 = read_json(os.path.join(SITE_DIR, "data", "curated.json"))
-    deep = read_json(os.path.join(SITE_DIR, "data", "deep.json"))
+    hist = read_json(repo_data_file("history.json"))
+    curated_v1 = read_json(repo_data_file("curated.json"))
+    deep = read_json(repo_data_file("deep.json"))
     cards = load_doc_card_index()
 
     # Baseline model dict
@@ -1476,6 +1696,19 @@ def main() -> int:
         nk = normalize_model_id(k)
         if nk and nk not in baseline_models:
             baseline_models[nk] = m
+    # Merge duplicate/legacy model ids onto their canonical id (e.g. a hosted record
+    # that was catalogued under an "openrouter-" prefix before its first run).
+    merged_alias_count = 0
+    for alias_id, canon_id in (curation_raw.get("model_aliases") or {}).items():
+        if alias_id not in baseline_models:
+            continue
+        rec = baseline_models.pop(alias_id)
+        merged_alias_count += 1
+        if canon_id not in baseline_models:
+            merged = dict(rec)
+            merged["id"] = canon_id
+            baseline_models[canon_id] = merged
+
     known_model_ids: set[str] = set(baseline_models.keys()) | set(curation_raw.get("model_overrides", {}).keys())
 
     runs_map: dict[str, dict[str, Any]] = {}
@@ -1837,12 +2070,10 @@ def main() -> int:
                 tools_n = nonneg_int(num_int(r.get("tools")))
                 tp = nonneg_int(num_int(r.get("tests_pass")))
                 tf = nonneg_int(num_int(r.get("tests_fail")))
-                if builds and init_ok and tc == "yes":
-                    run["status"] = "pass"
-                elif builds and (init_ok or (tools_n and tools_n > 0) or tc.startswith("responded")):
-                    run["status"] = "partial"
-                else:
-                    run["status"] = "fail"
+                note_raw = r.get("note")
+                # The note is the grader's own verdict prose: never publish PASS when it
+                # says the run was incomplete, not a pass, or timed out mid-build.
+                run["status"] = t2_status(builds, init_ok, tc, tools_n, tp, note_raw)
                 run["score"] = {
                     "value": 1 if run["status"] == "pass" else (0.5 if run["status"] == "partial" else 0),
                     "max": 1, "rubric": None, "display": run["status"].upper(),
@@ -1851,11 +2082,14 @@ def main() -> int:
                 run["metrics"] = {"tools": tools_n, "tests_pass": tp, "tests_fail": tf}
                 if is_t2t and case_id in trust_map:
                     run["metrics"]["trust"] = trust_map[case_id][0]
-                run["note"] = sanitize_text(r.get("note"))
-                nr = parse_note_rates(r.get("note"))
+                run["note"] = sanitize_text(note_raw)
+                nr = parse_note_rates(note_raw)
                 if nr.get("tok_s") is not None:
                     run["speed"]["tok_s"] = nr["tok_s"]
-                    run["speed"]["rate_source"] = "proxy"
+                    run["speed"]["rate_source"] = "harness"
+                if nr.get("decode_tok_s") is not None:
+                    run["speed"]["decode_tok_s"] = nr["decode_tok_s"]
+                    run["speed"]["decode_source"] = "note"
                 if nr.get("ttft_s") is not None:
                     run["speed"]["ttft_s"] = nr["ttft_s"]
                 if nr.get("ttft_p90_s") is not None:
@@ -1982,7 +2216,9 @@ def main() -> int:
                 t_max = (hp + hf) if (hp is not None and hf is not None and (hp + hf) > 0) else {"bugfix-targets": 4, "config-timeouts": 13, "feature-filter": 11}.get(ticket or "", 28)
                 passed = r.get("passed", "").lower() == "yes"
                 builds = r.get("builds", "").lower() == "yes"
-                run["status"] = "pass" if passed else ("partial" if (hp and hp > 0) else "fail")
+                # Status follows the canon verdict; a non-zero hidden_pass alone is not a
+                # partial pass and must not upgrade a canon "fail".
+                run["status"] = "pass" if passed else "fail"
                 run["score"] = {
                     "value": hp, "max": t_max, "rubric": None,
                     "display": f"{hp}/{t_max}" if hp is not None else run["status"],
@@ -2012,7 +2248,10 @@ def main() -> int:
                 nr = parse_note_rates(note_raw)
                 if nr.get("tok_s") is not None:
                     run["speed"]["tok_s"] = nr["tok_s"]
-                    run["speed"]["rate_source"] = "proxy"
+                    run["speed"]["rate_source"] = "harness"
+                if nr.get("decode_tok_s") is not None:
+                    run["speed"]["decode_tok_s"] = nr["decode_tok_s"]
+                    run["speed"]["decode_source"] = "note"
                 if nr.get("ttft_s") is not None:
                     run["speed"]["ttft_s"] = nr["ttft_s"]
                 merge_telemetry_into_run(run, tel, cur)
@@ -2046,19 +2285,10 @@ def main() -> int:
         # --- T7: results-test7/grades.tsv (deterministic dedup keeping latest/highest-info entry) ---
         raw_t7 = git_show(lab_dir, "results-test7/grades.tsv")
         if raw_t7:
-            t7_dedup: dict[str, tuple[int, int, dict[str, str]]] = {}
-            for idx, r in enumerate(parse_tsv_text(raw_t7)):
+            for r in dedup_grade_rows(parse_tsv_text(raw_t7), cur.rename_case):
                 if not r.get("case"):
                     continue
                 cid = cur.rename_case(r["case"])
-                info_score = sum(1 for v in r.values() if v and v not in ("-", "0"))
-                if num(r.get("total")) is not None:
-                    info_score += 5
-                prev = t7_dedup.get(cid)
-                # Keep higher info_score, breaking ties by later row index
-                if prev is None or (info_score, idx) >= (prev[0], prev[1]):
-                    t7_dedup[cid] = (info_score, idx, r)
-            for cid, (_, _, r) in sorted(t7_dedup.items()):
                 if cur.is_excluded("t7", cid, r.get("note"), r.get("finish")):
                     continue
                 pts = {k: num(r.get(k)) for k in "ABCDE"}
@@ -2140,7 +2370,10 @@ def main() -> int:
                 nr = parse_note_rates(note_raw)
                 if nr.get("tok_s") is not None:
                     run["speed"]["tok_s"] = nr["tok_s"]
-                    run["speed"]["rate_source"] = "engine"
+                    run["speed"]["rate_source"] = "harness"
+                if nr.get("decode_tok_s") is not None:
+                    run["speed"]["decode_tok_s"] = nr["decode_tok_s"]
+                    run["speed"]["decode_source"] = "note"
                 if nr.get("ttft_s") is not None:
                     run["speed"]["ttft_s"] = nr["ttft_s"]
                 merge_telemetry_into_run(run, tel, cur)
@@ -2259,6 +2492,10 @@ def main() -> int:
                     if m_dt:
                         run["finished_at"] = m_dt.group(1)
                 merge_telemetry_into_run(run, tel, cur)
+                # T11 is a serving probe: tok_s is per-stream decode, wall_s is the x4/x8
+                # set duration, so tokens_out is not a whole-run volume and must stay null
+                # (otherwise a cross-field rate check would compare different scopes).
+                run["speed"]["tokens_out"] = None
                 if case_id not in baseline_case_ids:
                     new_post_baseline_cases.add(case_id)
                 upsert_run(runs_map, run)
@@ -2310,6 +2547,7 @@ def main() -> int:
         final_runs.append(run)
 
     final_runs.sort(key=lambda r: (suite_order_map.get(r["suite_id"], 999), r["tier"] != "canon", r["id"]))
+    whole_run_fixed = enforce_whole_run_rates(final_runs)
 
     # ------------------------------------------------------------------
     # 4. Build showcases.json (Sets + Paired One-Shot vs Agent)
@@ -2674,7 +2912,10 @@ def main() -> int:
 
     models_map: dict[str, dict[str, Any]] = {}
     for mid in all_model_ids:
-        models_map[mid] = build_model_record(mid, baseline_models.get(mid), overrides_map.get(mid), cards)
+        models_map[mid] = build_model_record(
+            mid, baseline_models.get(mid), overrides_map.get(mid), cards,
+            hosted_hint=(mid in HOSTED_MODELS),
+        )
 
     # Pre-compute strictly separated speed summaries per model
     def summarize_speeds(samples: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -2700,14 +2941,20 @@ def main() -> int:
         }
 
     model_speed_buckets: dict[str, dict[str, list[dict[str, Any]]]] = {
-        mid: {"agent_run": [], "one_shot": [], "short_benchmark": []} for mid in models_map
+        mid: {"agent_run": [], "one_shot": [], "two_turn": [], "short_benchmark": []} for mid in models_map
+    }
+    rate_bucket = {
+        "agent-run": "agent_run",
+        "one-shot": "one_shot",
+        "two-turn": "two_turn",
+        "short-benchmark": "short_benchmark",
     }
     for r in final_runs:
         mid = r["model_id"]
         sp = r["speed"]
         if sp["tok_s"] is None and sp["ttft_s"] is None and sp["prefill_tok_s"] is None:
             continue
-        bucket = {"agent-run": "agent_run", "one-shot": "one_shot", "short-benchmark": "short_benchmark"}[sp["rate_kind"]]
+        bucket = rate_bucket[sp["rate_kind"]]
         model_speed_buckets[mid][bucket].append({
             "tok_s": sp["tok_s"],
             "ttft_s": sp["ttft_s"],
@@ -2737,6 +2984,7 @@ def main() -> int:
         models_map[mid]["speeds"] = {
             "agent_run": summarize_speeds(buckets["agent_run"]),
             "one_shot": summarize_speeds(buckets["one_shot"]),
+            "two_turn": summarize_speeds(buckets["two_turn"]),
             "short_benchmark": summarize_speeds(buckets["short_benchmark"]),
         }
 
@@ -2868,6 +3116,38 @@ def main() -> int:
         "files": files_manifest,
     }
 
+    # ------------------------------------------------------------------
+    # 8b. Dataset-shrink guard: never silently replace a fuller committed dataset
+    #     with a partial one (missing lab dir, --repo-only, unreadable telemetry).
+    # ------------------------------------------------------------------
+    protected_counts = ("models", "runs", "showcases", "frames", "playable_live", "labyrinths")
+    prev_manifest_path = os.path.join(V2_DIR, "manifest.json")
+    shrink: list[str] = []
+    if os.path.isfile(prev_manifest_path):
+        try:
+            prev_manifest = read_json(prev_manifest_path)
+            prev_counts = prev_manifest.get("counts") or {}
+            new_counts = dict(manifest_doc["counts"])
+            # A curated model_alias merge deliberately folds one record into another;
+            # count it as covered so the guard only fires on real coverage loss.
+            new_counts["models"] = new_counts.get("models", 0) + merged_alias_count
+            for key in protected_counts:
+                if key in prev_counts and new_counts.get(key, 0) < prev_counts[key]:
+                    shrink.append(f"{key}: {new_counts.get(key, 0)} < committed {prev_counts[key]}")
+        except Exception as exc:
+            shrink.append(f"unreadable committed manifest: {exc}")
+    if shrink:
+        if not args.allow_partial:
+            sys.stderr.write(
+                "REFUSING TO WRITE PARTIAL DATASET (would shrink the published bundle):\n  "
+                + "\n  ".join(shrink)
+                + "\nRe-run with a readable --lab-dir, or pass --allow-partial to accept the smaller bundle.\n"
+            )
+            return 4
+        manifest_doc["partial"] = True
+    if args.repo_only:
+        manifest_doc["partial"] = True
+
     manifest_body = json.dumps(manifest_doc, indent=2, ensure_ascii=False) + "\n"
     emitted_texts.append(("site/data/v2/manifest.json", manifest_body))
 
@@ -2898,6 +3178,7 @@ def main() -> int:
         "counts": manifest_doc["counts"],
         "suites": suite_counts,
         "new_post_baseline_runs": len(new_post_baseline_cases),
+        "whole_run_rates_reconciled": whole_run_fixed,
         "media_sync": asset_stats,
         "warnings": len(asset_warnings),
     }

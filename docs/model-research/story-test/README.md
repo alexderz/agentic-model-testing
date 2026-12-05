@@ -17,7 +17,7 @@ before it writes, and whether it can revise its own work to a brief. It is not g
    editing instructions (expand to about 5,000 words, make the combat the longest part, fix repetition, output only the
    story). Only the draft and its word count change between models.
 
-Both requests go to Titan's llama-swap one at a time, with nothing else running. Thinking is capped at 12,432 tokens
+Both requests go to the lab box's llama-swap one at a time, with nothing else running. Thinking is capped at 12,432 tokens
 for every model, the cap OrcaSAQ's server applies: llama.cpp takes it per request as `thinking_budget_tokens`, vLLM as
 `thinking_token_budget`. Without a cap, Qwen3.8 27B spent all 20,000 tokens thinking and wrote no story (its thinking
 is in `results/qwen3.8-27b-vllm-nobudget/`). [story_test.py](story_test.py) replays both requests for any model. Each model's folder under

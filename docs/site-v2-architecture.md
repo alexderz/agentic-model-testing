@@ -6,7 +6,7 @@ This document defines the public information architecture, view routing, interac
 
 ## 1. Architectural Principles
 
-- **Static, data-driven renderer:** The entire site renders client-side from `site/data/bakeoff.json` (`schema: "bakeoff-site/1"`) plus same-origin static assets (`site/frames/`, `site/live/`, and static Test 7 labyrinth JSON files). Adding models, runs, findings, or showcases requires regenerating JSON data only — no HTML, CSS, or JS edits.
+- **Static, data-driven renderer:** The entire site renders client-side from `site/data/v2/*.json` (`manifest`, `models`, `runs`, `showcases`, `benchmarks`, `editorial`) plus same-origin static assets (`site/frames/`, `site/live/`, and static Test 7 labyrinth JSON files). Adding models, runs, findings, or showcases requires regenerating the v2 JSON only — no HTML, CSS, or JS edits. The legacy `bakeoff-site/1` snapshot now lives in `data-src/` and is build input only; it is never deployed.
 - **Peacock Obsidian identity:** Dark obsidian-peacock surfaces (`#09111E`, `#0F1A2B`, `#16243B`) paired with luminous jewel accents (peacock teal, sapphire, amber-gold, amethyst, emerald, orchid, ruby-rose). Preserves the existing **hero orrery** and **brass museum-mat showcase frames**.
 - **Accessible by construction:** Every text/surface pair meets WCAG 2.1 AA (`>= 4.5:1`); status colors are **always** paired with explicit text labels and distinct glyphs (`✓ Pass`, `◐ Partial`, `✕ Fail`, `– Unknown`).
 - **Zero external runtime dependencies:** Vanilla ES modules, system sans-serif + tabular monospace font stacks, and strict `default-src 'self'` CSP.
@@ -19,18 +19,18 @@ Navigation is driven entirely by URL hashes so every view and model card is book
 
 ### Primary Views (5 Top-Level Routes)
 
-| Route | Nav Label | Primary Purpose | Data Sources in `bakeoff.json` |
+| Route | Nav Label | Primary Purpose | Data Sources in `data/v2/*.json` |
 | --- | --- | --- | --- |
-| `#overview` | **Overview** | Landing dashboard: hero masthead, interactive GPU **Hero Orrery**, headline KPIs, top Overall & Uncensored picks, suite summary cards, key findings, project timeline, hardware spec plate, and method/caveats footer. | `title`, `tagline`, `generated`, `built`, `counts`, `hardware`, `picks`, `tests`, `findings`, `timeline`, `caveats`, `links` |
-| `#showcases` | **Showcases** | Museum wall of visual & generative outputs with preserved **brass museum-mat frames**, offline WebP flipbooks, petal rubric scores, One-Shot → Agent paired uplift charts, and launchers for both the **Live Sandboxed Viewer** (Tests 5, 6, 8, 10) and **Test 7 Labyrinth Viewer**. | `oneshots.*` (`orrery`, `pagoda`, `agent-orrery`, `agent-pagoda`, `labyrinth`), `tests`, `models` |
-| `#models` | **Models** | Unified searchable directory and sortable comparison matrix across every model, family pick, quant/engine setup, context/KV configuration, and per-test scorecard (`T1`–`T10`). Clicking any model opens `#model/<id>`. | `models`, `picks.families`, `runs`, `test3`, `oneshots`, `ab` |
-| `#suites` | **Suites** | Suite-by-suite deep dive (`#suites` or `#suites/<test-id>`): task definition, grading rules, run ledger, Test 2 Rust compiler struggle strip (`errors_per_kloc`), Test 3 3G vs 3O MCP/API fact pips & 12-point rubric, and Test 7 10-rule labyrinth results. | `tests`, `runs`, `test3`, `oneshots` |
-| `#speed` | **Speed** | Dedicated throughput & latency center enforcing strict visual and structural separation of **Agent-Run**, **One-Shot**, and **Short-Benchmark / Engine A/B** measurements (always showing `tok/s` and `TTFT`), plus engine capability & tuning cards. | `runs`, `test3`, `oneshots`, `ab`, `engines`, `tuning` |
+| `#overview` | **Overview** | Landing dashboard: hero masthead, interactive GPU **Hero Orrery**, headline KPIs, top Overall & Uncensored picks, suite summary cards, key findings, project timeline, hardware spec plate, and method/caveats footer. | `manifest`, `editorial`, `models` |
+| `#showcases` | **Showcases** | Museum wall of visual & generative outputs with preserved **brass museum-mat frames**, offline WebP flipbooks, petal rubric scores, One-Shot → Agent paired uplift charts, and launchers for both the **Live Sandboxed Viewer** (Tests 5, 6, 8, 10) and **Test 7 Labyrinth Viewer**. | `showcases`, `editorial`, `models` |
+| `#models` | **Models** | Unified searchable directory and sortable comparison matrix across every model, family pick, quant/engine setup, context/KV configuration, and per-test scorecard (`T1`–`T10`). Clicking any model opens `#model/<id>`. | `models`, `runs`, `editorial` |
+| `#suites` | **Suites** | Suite-by-suite deep dive (`#suites` or `#suites/<test-id>`): task definition, grading rules, run ledger, Test 2 Rust compiler struggle strip (`errors_per_kloc`), Test 3 3G vs 3O MCP/API fact pips & 12-point rubric, and Test 7 10-rule labyrinth results. | `manifest`, `runs`, `showcases` |
+| `#speed` | **Speed** | Dedicated throughput & latency center enforcing strict visual and structural separation of **Agent-Run**, **One-Shot**, and **Short-Benchmark / Engine A/B** measurements (always showing `tok/s` and `TTFT`), plus engine capability & tuning cards. | `runs`, `benchmarks` |
 
 ### Overlay Route: Model Detail Drawer (`#model/<id>`)
 
 - **Trigger:** Clicking any model row in `#models`, any planet in the `#overview` Hero Orrery, any pick card, or any model name in `#suites` / `#speed` / `#showcases`.
-- **Routing behavior:** Opening `#model/<id>` slides a right-docked drawer (`560px` desktop, `480px` tablet, full-viewport `100dvh` sheet on `< 640px`) over the active primary view without destroying scroll position or filters. Deep-linking directly to `#model/<id>` renders `#overview` behind the drawer. Closing restores the previous primary view hash.
+- **Routing behavior:** Opening `#model/<id>` slides a right-docked drawer (`580px` desktop, full-viewport `100dvh` sheet below `640px`) over the active primary view without destroying scroll position or filters. Deep-linking directly to `#model/<id>` renders `#overview` behind the drawer. Closing restores the previous primary view hash.
 - **Drawer anatomy:**
   1. **Header:** Model short name, family jewel chip, architecture, quant, engine, vision badge, uncensored chip (if applicable), and close button.
   2. **Three-Lane Speed Summary:** Side-by-side tabular cards strictly separating **Agent-Run**, **One-Shot**, and **Short-Benchmark** speeds (`tok/s` + `TTFT`, or `–` if unrecorded), plus recorded context length and KV cache type.
@@ -108,8 +108,8 @@ The layout targets three breakpoints with **zero horizontal page overflow** at e
 
 | Breakpoint | Target Devices | Layout Behavior |
 | --- | --- | --- |
-| `>= 1024px` | Desktop & wide monitors | `1240px` max container; side-by-side hero copy + `520px` orrery; 3–4 column showcase grid; dense multi-column tables with sticky headers; right-docked `560px` Model Detail Drawer; split stage + sidebar viewers. |
-| `640px`–`1023px` | Tablets & unfolded foldables | 2-column grids; horizontally scrollable comparison tables with sticky model-name column; `480px` slide-over drawer; 2-up or stacked viewer layout depending on aspect ratio. |
+| `>= 1024px` | Desktop & wide monitors | `1240px` max container; side-by-side hero copy + `520px` orrery; 3–4 column showcase grid; dense multi-column tables with sticky headers; right-docked `580px` Model Detail Drawer; split stage + sidebar viewers. |
+| `640px`–`1023px` | Tablets & unfolded foldables | 2-column grids; horizontally scrollable comparison tables with sticky model-name column; `580px` slide-over drawer; 2-up or stacked viewer layout depending on aspect ratio. |
 | `< 640px` | Mobile & foldable cover screens | **Single-column vertical stacking** throughout; zero horizontal page scroll. |
 
 ### Mobile & Foldable Cover Rules (`< 640px`)
@@ -130,11 +130,11 @@ The layout targets three breakpoints with **zero horizontal page overflow** at e
    default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'self'; form-action 'none'
    ```
 2. **Zero external resources on the host page:** No third-party fonts, stylesheets, scripts, icons, or analytics. All typography uses local system sans and tabular monospace stacks.
-3. **No unsafe DOM sinks:** Never use `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, or `eval`. Every string from `bakeoff.json` or `labyrinth.json` is inserted via `textContent` or validated DOM helper attributes.
+3. **No unsafe DOM sinks:** Never use `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, or `eval`. Every string from `site/data/v2/*.json` or `labyrinth.json` is inserted via `textContent` or validated DOM helper attributes.
 4. **Strict URL & path allow-lists:**
    - Offline frames: relative `frames/<safe-segments>.webp`, rejecting `..`, leading dots, and `//`.
    - Live pieces: explicit set + filename allow-list (`LIVE_RE`), only assignable to a sandboxed `<iframe>`.
    - Labyrinth JSON: explicit `live/labyrinth/<case>/labyrinth.json` allow-list, parsed with `JSON.parse` and schema-validated before SVG/Canvas drawing.
    - External links: restricted to the public repository prefix (`https://github.com/alexderz/agentic-model-testing`), opened with `rel="noopener noreferrer"`.
-5. **Opaque-origin execution boundary:** Model-written HTML/SVG pieces execute strictly inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` and are torn down (`about:blank` + removal) on navigation or close. Note that model-written pagoda pages may fetch `three.js` from `cdn.jsdelivr.net` solely inside that opaque sandbox; the host page itself makes zero external network requests.
+5. **Opaque-origin execution boundary:** Model-written HTML/SVG pieces execute strictly inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` and are torn down (`about:blank` + removal) on navigation or close. Note that some legacy model-written pieces load third-party assets solely inside that opaque sandbox: pagoda pages may fetch `three.js` from `cdn.jsdelivr.net`, and some older pages also load Google Fonts from `fonts.googleapis.com` / `fonts.gstatic.com`. This was already true before the v2 rebuild; the host page itself makes zero external network requests.
 6. **Public-repository hygiene:** Build and check scripts enforce that no personal surnames, internal hostnames, private RFC 1918 / mesh IP addresses, local server filesystem paths, internal issue IDs, or unpublished internal test suites ever enter published JSON or documentation.

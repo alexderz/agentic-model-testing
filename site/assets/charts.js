@@ -1,7 +1,7 @@
 // Peacock Obsidian SVG & HTML data visualizations (zero unsafe DOM sinks).
 import {
   el, svg, verdictChip, rateChip, fmt, fmtTokS, fmtTtft, fmtDuration,
-  logScale, logTicks, shortLabel, OTHER_COLOR, VERDICT_META,
+  logScale, logTicks, shortLabel, OTHER_COLOR, VERDICT_META, decodeFigure,
 } from './dom.js';
 
 function arcPath(cx, cy, r0, r1, a0, a1) {
@@ -150,7 +150,8 @@ export function speedLadder(rows, store, { rateKind = 'agent-run', limit = 30, o
       el('span', { class: 'metrics-col' },
         el('span', { class: `verdict-text ${meta.cls}` }, meta.label),
         el('span', {}, `${meta.glyph} ${fmt(r.speed.tok_s, 1)}`),
-        el('span', { class: 'ttft' }, fmtTtft(r.speed.ttft_s)))));
+        el('span', { class: 'ttft' }, fmtTtft(r.speed.ttft_s)),
+        decodeFigure(r.speed))))
   });
   wrap.appendChild(list);
   if (!valid.length) wrap.appendChild(el('p', { class: 'empty' }, 'No speed measurements match these filters.'));
@@ -257,11 +258,13 @@ export function abDumbbell(group, maxDecode, engineColors, { onSelectModel } = {
 }
 
 // Test 3 fact & rubric pips.
-export function factPips(got, max = 14, cls = '') {
-  const m = Math.min(40, max || Math.max(got || 0, 1));
-  const wrap = el('span', { class: `pips ${cls}`.trim(), role: 'img', 'aria-label': `${fmt(got, 0)} of ${fmt(m, 0)}` });
+export function factPips(got, max = 14, cls = '', label = '') {
+  const g = Number.isFinite(Number(got)) && got !== null && got !== '' ? Number(got) : null;
+  const m = Math.min(40, Number(max) || Math.max(g || 0, 1));
+  const aria = label ? `${label} ${g ?? '—'} of ${m}` : `${g ?? '—'} of ${m}`;
+  const wrap = el('span', { class: `pips ${cls}`.trim(), role: 'img', 'aria-label': aria });
   for (let i = 0; i < m; i++) {
-    wrap.appendChild(el('i', { class: got != null && i < got ? 'on' : '' }));
+    wrap.appendChild(el('i', { class: g != null && i < g ? 'on' : '' }));
   }
   return wrap;
 }

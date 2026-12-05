@@ -4,7 +4,7 @@
 
 import {
   el, clear, repoLink, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtTokS, fmtTtft, fmtCtx, fmtDuration, firstSentence, shortLabel,
+  fmt, fmtTokS, fmtTtft, fmtCtx, fmtDuration, firstSentence, shortLabel, decodeFigure,
 } from './dom.js';
 import { openViewer } from './viewer.js';
 import { openLabyrinth } from './labyrinth.js';
@@ -17,7 +17,7 @@ let returnEl = null;
 
 function buildDrawer() {
   if (dlg) return;
-  dlg = el('dialog', { class: 'drawer-dlg', 'aria-labelledby': 'drawer-title' });
+  dlg = el('dialog', { class: 'drawer-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'drawer-title' });
   const closeBtn = el('button', { type: 'button', class: 'vclose', 'aria-label': 'Close model detail drawer' }, '×');
   closeBtn.addEventListener('click', () => closeDrawer(true));
 
@@ -44,6 +44,11 @@ function buildDrawer() {
 
 export async function openDrawer(modelId, store, { returnTo = null, onClose = null, onSelectModel = null } = {}) {
   buildDrawer();
+  // Remember the element that opened the drawer so closing always restores focus,
+  // even on a deep link where no explicit trigger was passed.
+  if (!returnTo && document.activeElement && document.activeElement !== document.body) {
+    returnTo = document.activeElement;
+  }
   returnEl = returnTo;
   onCloseCb = onClose;
 
@@ -90,6 +95,8 @@ function renderDrawerBody(body, m, store, onSelectModel) {
     rateChip(rateKind),
     el('div', { class: 'big' }, slot && slot.tok_s_median != null ? fmtTokS(slot.tok_s_median) : '—'),
     el('div', { class: 'sub' }, `TTFT ${fmtTtft(slot && slot.ttft_s_median)}`),
+    slot && slot.decode_tok_s != null && Number.isFinite(Number(slot.decode_tok_s))
+      ? el('div', { class: 'sub' }, `decode ${fmt(slot.decode_tok_s, 1)} tok/s`) : null,
     slot && slot.ttft_p90_s != null ? el('div', { class: 'sub' }, `p90 ${fmtTtft(slot.ttft_p90_s)}`) : null,
     slot && slot.samples ? el('div', { class: 'sub' }, `${slot.samples} ${slot.samples === 1 ? 'sample' : 'samples'}`) : el('div', { class: 'sub' }, 'Not recorded'));
 
@@ -137,6 +144,8 @@ function renderDrawerBody(body, m, store, onSelectModel) {
     body.appendChild(el('section', {},
       el('div', { class: 'drawer-section-title' }, 'Per-Suite Best Results'),
       scorecard));
+  } else if (!runs.length) {
+    body.appendChild(el('p', { class: 'muted', style: { fontSize: '0.82rem' } }, 'No graded runs yet for this setup.'));
   }
 
   // 5. Visual Showcases Strip (direct launch into Live Viewer or Labyrinth Explorer)
@@ -154,13 +163,15 @@ function renderDrawerBody(body, m, store, onSelectModel) {
           canPlay ? '▶ Play Live' : canLab ? '▶ Explore 3D Maze' : 'No interactive payload'));
       if (canPlay) {
         btn.addEventListener('click', () => {
+          const back = returnEl;
           closeDrawer(false);
-          openViewer(showcases, idx, store, { returnTo: btn, onSelectModel });
+          openViewer(showcases, idx, store, { returnTo: back || document.getElementById('app'), onSelectModel });
         });
       } else if (canLab) {
         btn.addEventListener('click', () => {
+          const back = returnEl;
           closeDrawer(false);
-          openLabyrinth(showcases, idx, store, { returnTo: btn, onSelectModel });
+          openLabyrinth(showcases, idx, store, { returnTo: back || document.getElementById('app'), onSelectModel });
         });
       } else {
         btn.disabled = true;
@@ -192,6 +203,7 @@ function renderDrawerBody(body, m, store, onSelectModel) {
         el('div', { class: 'mono muted', style: { fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' } },
           rateChip(spR.rate_kind || 'agent-run'),
           el('span', {}, `${fmtTokS(spR.tok_s)} · TTFT ${fmtTtft(spR.ttft_s)} · ${fmtDuration(spR.wall_s)}`),
+          decodeFigure(spR),
           h.family ? el('span', {}, `${h.family}${h.version ? ' ' + h.version : ''}`) : null),
         r.note ? el('details', { class: 'fold' },
           el('summary', {}, 'Grader note'),

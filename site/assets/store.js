@@ -25,7 +25,14 @@ export const LEGACY_REDIRECTS = {
 export function parseHash(rawHash) {
   const clean = String(rawHash || '').replace(/^#\/?/, '').trim();
   if (!clean) return { view: 'overview' };
-  const parts = clean.split('/').map((s) => decodeURIComponent(s));
+  const rawParts = clean.split('/');
+  // A malformed escape must never throw mid-route: keep the raw segment and flag the route
+  // so the caller can fall back to #overview with the ordinary render-error banner.
+  let invalid = false;
+  const parts = rawParts.map((s) => {
+    try { return decodeURIComponent(s); } catch { invalid = true; return s; }
+  });
+  if (invalid) return { view: 'overview', invalid: true, raw: clean };
   const head = parts[0].toLowerCase();
 
   if (head === 'model' && parts[1]) {
@@ -74,13 +81,16 @@ export function deriveModelSpeed(model) {
   if (sp.one_shot && Number.isFinite(sp.one_shot.tok_s_median)) {
     return { tps: sp.one_shot.tok_s_median, ttft: sp.one_shot.ttft_s_median ?? null, rateKind: 'one-shot' };
   }
+  if (sp.two_turn && Number.isFinite(sp.two_turn.tok_s_median)) {
+    return { tps: sp.two_turn.tok_s_median, ttft: sp.two_turn.ttft_s_median ?? null, rateKind: 'two-turn' };
+  }
   if (sp.short_benchmark && Number.isFinite(sp.short_benchmark.tok_s_median)) {
     return { tps: sp.short_benchmark.tok_s_median, ttft: sp.short_benchmark.ttft_s_median ?? null, rateKind: 'short-benchmark' };
   }
   return { tps: null, ttft: null, rateKind: null };
 }
 
-export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rMin = 72, rMax = 308 } = {}) {
+export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rMin = 72, rMax = 300, rOuter = null } = {}) {
   const t2Passed = new Set();
   const runCounts = new Map();
   if (Array.isArray(runsList)) {
@@ -93,10 +103,15 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
 
   const allModels = Object.values(modelsMap || {}).filter((m) => m && m.id);
   const planets = allModels.map((m) => {
-    const sp = deriveModelSpeed(m);
+    const sp = m.speeds || {};
+    const ar = sp.agent_run;
+    // Orbit and ranking read the agent-run lane only. A one-shot or short-benchmark rate
+    // must never be promoted into the agent-run comparison.
+    const agentTps = ar && Number.isFinite(ar.tok_s_median) ? ar.tok_s_median : null;
     const sampleSum =
       ((m.speeds && m.speeds.agent_run && m.speeds.agent_run.samples) || 0) +
       ((m.speeds && m.speeds.one_shot && m.speeds.one_shot.samples) || 0) +
+      ((m.speeds && m.speeds.two_turn && m.speeds.two_turn.samples) || 0) +
       ((m.speeds && m.speeds.short_benchmark && m.speeds.short_benchmark.samples) || 0);
     const appearances = Math.max(1, runCounts.get(m.id) || sampleSum || 1);
     const family = m.family || 'Other';
@@ -106,9 +121,10 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
       short: shortLabel(m, 34),
       family,
       color: familyColors.get(family) || OTHER_COLOR,
-      bestTps: sp.tps,
-      ttft: sp.ttft,
-      rateKind: sp.rateKind,
+      hasAgentRun: agentTps != null,
+      bestTps: agentTps,
+      ttft: agentTps != null ? (ar.ttft_s_median ?? null) : null,
+      rateKind: agentTps != null ? 'agent-run' : null,
       appearances,
       passed2: t2Passed.has(m.id),
       uncensored: Boolean(m.uncensored),
@@ -116,9 +132,12 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
     };
   });
 
-  // Group by family sorted by count descending (Other last)
+  const ranked = planets.filter((p) => p.hasAgentRun);
+  const unranked = planets.filter((p) => !p.hasAgentRun);
+
+  // Group ranked planets by family sorted by count descending (Other last)
   const byFam = new Map();
-  for (const p of planets) {
+  for (const p of ranked) {
     if (!byFam.has(p.family)) byFam.set(p.family, []);
     byFam.get(p.family).push(p);
   }
@@ -128,10 +147,10 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
     return byFam.get(b).length - byFam.get(a).length || a.localeCompare(b);
   });
 
-  const maxTps = Math.max(20, ...planets.map((p) => p.bestTps || 0));
+  const maxTps = Math.max(20, ...ranked.map((p) => p.bestTps || 0));
   const maxApp = Math.max(2, ...planets.map((p) => p.appearances));
   const span = Math.max(40, rMax - rMin);
-  const totalCount = Math.max(1, planets.length);
+  const totalCount = Math.max(1, ranked.length);
 
   let cursor = rMin;
   const bands = [];
@@ -146,13 +165,25 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
     list.forEach((p, idx) => {
       const frac = list.length === 1 ? 0.5 : (idx + 0.5) / list.length;
       const r = r0 + frac * Math.max(4, r1 - r0);
-      const speedNorm = p.bestTps != null ? Math.min(1, Math.log10(1 + p.bestTps) / Math.log10(1 + maxTps)) : 0.18;
-      const period = 95 - speedNorm * 72; // faster tok/s = shorter period (23s..95s)
+      const speedNorm = Math.min(1, Math.log10(1 + p.bestTps) / Math.log10(1 + maxTps));
+      const period = 95 - speedNorm * 72; // faster agent-run tok/s = shorter period (23s..95s)
       const size = 2.6 + Math.min(4.8, (Math.log1p(p.appearances) / Math.log1p(maxApp)) * 4.8);
       const angle0 = ((fi * 53 + idx * 137.508) % 360);
       laid.push({ ...p, r, period, size, angle0 });
     });
   });
+
+  // Models with no agent-run rate sit on one calm outer ring at a fixed slow period.
+  // They are never ranked against the agent-run orbit.
+  if (unranked.length) {
+    const outer = rOuter != null ? rOuter : Math.min(322, rMax + 24);
+    bands.push({ family: 'No agent-run rate', color: OTHER_COLOR, r0: outer, r1: outer, count: unranked.length, noAgent: true });
+    unranked.forEach((p, idx) => {
+      const angle0 = (idx * 360) / unranked.length;
+      const size = 2.2 + Math.min(1.8, (Math.log1p(p.appearances) / Math.log1p(maxApp)) * 1.8);
+      laid.push({ ...p, r: outer, period: 150, size, angle0, outer: true, noAgent: true });
+    });
+  }
 
   return { planets: laid, bands };
 }
