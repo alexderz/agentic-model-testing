@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Voxel Japanese Pagoda Scene</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #9fd7f4;
+    }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9fd7f4);
+    scene.fog = new THREE.Fog(0x9fd7f4, 130, 330);
+
+    const camera = new THREE.PerspectiveCamera(
+      48,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      1000
+    );
+
+    // Main sunlight / moonlight style directional light with shadows.
+    const sun = new THREE.DirectionalLight(0xfff2d3, 2.2);
+    sun.position.set(55, 85, 45);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -120;
+    sun.shadow.camera.right = 120;
+    sun.shadow.camera.top = 120;
+    sun.shadow.camera.bottom = -120;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 300;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.025;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    const hemi = new THREE.HemisphereLight(0xd6f0ff, 0x4f6d43, 0.75);
+    scene.add(hemi);
+
+    const fill = new THREE.AmbientLight(0xffffff, 0.22);
+    scene.add(fill);
+
+    // Reusable cube geometry. Every visible object is built from scaled BoxGeometry.
+    const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+    const materialCache = new Map();
+
+    const palette = {
+      ground: 0x74a763,
+      stoneDark: 0x8f959c,
+      stoneMid: 0xb9bec4,
+      stoneLight: 0xd8d4c6,
+      stonePath: 0xc9cdd2,
+      wallRed: 0xc73f2c,
+      wallDark: 0x8a3222,
+      roofDark: 0x353b48,
+      roofEdge: 0x23262e,
+      toriiRed: 0xc93d2c,
+      toriiDarkRed: 0x8e2922,
+      toriiDark: 0x2f323a,
+      stone: 0xbfc3c6,
+      bark: 0x71472f,
+      gold: 0xd9ae4f,
+      waterDeep: 0x2f6f94,
+      water: 0x62c7ea
+    };
+
+    const blossomColors = [0xffc0d6, 0xf8a8c5, 0xffe4ef, 0xfb93bc, 0xffd0df];
+    const petalColors = [0xffc0d6, 0xffa8c5, 0xffe4ef, 0xf098b8];
+
+    function getMaterial(color, opts = {}) {
+      const roughness = opts.roughness ?? 0.85;
+      const metalness = opts.metalness ?? 0;
+      const transparent = Boolean(opts.transparent);
+      const opacity = opts.opacity ?? 1;
+      const key = `${color}|${roughness}|${metalness}|${transparent}|${opacity}`;
+
+      if (!materialCache.has(key)) {
+        materialCache.set(
+          key,
+          new THREE.MeshStandardMaterial({
+            color,
+            roughness,
+            metalness,
+            transparent,
+            opacity
+          })
+        );
+      }
+
+      return materialCache.get(key);
+    }
+
+    function box(parent, x, y, z, w, h, d, color, opts = {}) {
+      const mesh = new THREE.Mesh(cubeGeo, getMaterial(color, opts));
+      mesh.position.set(x, y, z);
+      mesh.scale.set(Math.max(Math.abs(w), 0.01), Math.max(Math.abs(h), 0.01), Math.max(Math.abs(d), 0.01));
+      mesh.rotation.set(opts.rx || 0, opts.ry || 0, opts.rz || 0);
+      mesh.castShadow = opts.castShadow !== false;
+      mesh.receiveShadow = opts.receiveShadow !== false;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    function buildTerrain() {
+      // Ground top is y = 0.
+      box(scene, 0, -0.7, 0, 260, 1.4, 260, palette.ground, {
+        castShadow: false,
+        receiveShadow: true,
+        roughness: 0.95
+      });
+
+      // Small pond / water pool.
+      box(scene, 34, -0.18, -14, 32, 0.5, 23, palette.waterDeep, {
+        castShadow: false,
+        receiveShadow: false
+      });
+
+      box(scene, 34, 0.16, -14, 28, 0.24, 19, palette.water, {
+        castShadow: false,
+        receiveShadow: false,
+        transparent: true,
+        opacity: 0.74,
+        roughness: 0.25,
+        metalness: 0.05
+      });
+
+      // Scattered rocks around the pond, all cubes too.
+      const rockSpots = [
+        [19, -8], [24, -24], [43, -25], [51, -15], [52, -7],
+        [43, -2], [28, 2], [18, 0], [46, -20], [38, 3]
+      ];
+
+      rockSpots.forEach((p, i) => {
+        const s = 0.7 + (i % 4) * 0.22;
+        box(
+          scene,
+          p[0],
+          0.28 + (i % 3) * 0.08,
+          p[1],
+          s * 1.25,
+          s * 0.8,
+          s * 1.15,
+          palette.stoneMid,
+          { roughness: 0.9 }
+        );
+      });
+    }
+
+    function buildStonePath() {
+      // Simple stepping-stone path leading toward the torii.
+      for (let z = 30; z > 12; z -= 4.2) {
+        box(scene, 0, 0.12, z, 3.6, 0.12, 2.2, palette.stonePath, {
+          castShadow: false,
+          roughness: 0.82
+        });
+      }
+    }
+
+    function buildStoneLantern(x, z, s = 1) {
+      box(scene, x, 0.35, z, 1.1 * s, 0.7 * s, 1.1 * s, palette.stoneMid);
+      box(scene, x, 1.35, z, 0.55 * s, 1.3 * s, 0.55 * s, palette.stoneDark);
+      box(scene, x, 2.25, z, 1.25 * s, 0.7 * s, 1.25 * s, palette.stoneLight);
+      box(scene, x, 2.85, z, 1.45 * s, 0.45 * s, 1.45 * s, palette.stoneMid);
+    }
+
+    function buildTorii(x, z, s = 1) {
+      const px = 4.2 * s;
+      const baseTop = 0.7 * s;
+      const pillarH = 8.8 * s;
+      const topY = 9.05 * s;
+
+      // Stone bases.
+      box(scene, x - px, 0.35, z, 1.35 * s, 0.7 * s, 1.35 * s, palette.stone);
+      box(scene, x + px, 0.35, z, 1.35 * s, 0.7 * s, 1.35 * s, palette.stone);
+
+      // Pillars.
+      box(scene, x - px, baseTop + pillarH / 2, z, 1.15 * s, pillarH, 1.15 * s, palette.toriiRed);
+      box(scene, x + px, baseTop + pillarH / 2, z, 1.15 * s, pillarH, 1.15 * s, palette.toriiRed);
+
+      // Lower crossbeam, nuki.
+      box(scene, x, topY - 2.4 * s, z, 11 * s, 0.75 * s, 1.1 * s, palette.toriiDarkRed);
+
+      // Central small support, gakuzuka.
+      box(scene, x, topY - 1.1 * s, z, 0.9 * s, 1.4 * s, 0.9 * s, palette.toriiRed);
+
+      // Top curved-look kasagi beam, approximated by stepped cubes.
+      box(scene, x, topY, z, 12.6 * s, 0.9 * s, 1.25 * s, palette.toriiDark);
+      box(scene, x - 5.6 * s, topY + 0.28 * s, z, 1.8 * s, 0.7 * s, 1.05 * s, palette.toriiDark);
+      box(scene, x + 5.6 * s, topY + 0.28 * s, z, 1.8 * s, 0.7 * s, 1.05 * s, palette.toriiDark);
+      box(scene, x - 7.1 * s, topY + 0.62 * s, z, 1.2 * s, 0.6 * s, 0.95 * s, palette.toriiDark);
+      box(scene, x + 7.1 * s, topY + 0.62 * s, z, 1.2 * s, 0.6 * s, 0.95 * s, palette.toriiDark);
+    }
+
+    function addCornerPillars(w, d, y, h, color) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          box(scene, sx * w * 0.5, y + h / 2, sz * d * 0.5, 0.8, h + 0.35, 0.8, color);
+        }
+      }
+    }
+
+    function addRoof(yBottom, w, d, thickness, layers) {
+      const layerH = thickness / layers;
+
+      // Stacked roof slabs become a voxel-style stepped roof.
+      for (let i = 0; i < layers; i++) {
+        const shrink = 1 - i * 0.16;
+        box(scene, 0, yBottom + layerH * (i + 0.5), 0, w * shrink, layerH, d * shrink, palette.roofDark);
+      }
+
+      // Upturned corner blocks.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          box(
+            scene,
+            sx * w * 0.52,
+            yBottom + thickness * 1.22,
+            sz * d * 0.52,
+            1.35,
+            thickness * 1.05,
+            1.35,
+            palette.roofEdge
+          );
+        }
+      }
+    }
+
+    function buildStonePlatform() {
+      // Stepped stone platform below the pagoda.
+      box(scene, 0, 0.45, 0, 36, 0.9, 36, palette.stoneDark);
+      box(scene, 0, 1.10, 0, 28, 0.85, 28, palette.stoneMid);
+      box(scene, 0, 1.50, 0, 19, 0.25, 19, palette.stoneLight);
+    }
+
+    function buildPagoda() {
+      buildStonePlatform();
+
+      const stories = [
+        { w: 13.5, d: 13.5, h: 4.8, rw: 18.5, rd: 18.5, rt: 1.0, layers: 3 },
+        { w: 11.2, d: 11.2, h: 4.4, rw: 15.4, rd: 15.4, rt: 0.9, layers: 3 },
+        { w: 9.2,  d: 9.2,  h: 4.0, rw: 12.7, rd: 12.7, rt: 0.85, layers: 3 },
+        { w: 7.4,  d: 7.4,  h: 3.7, rw: 10.2, rd: 10.2, rt: 0.75, layers: 2 },
+        { w: 5.8,  d: 5.8,  h: 3.4, rw: 8.2,  rd: 8.2,  rt: 0.65, layers: 2 }
+      ];
+
+      let y = 1.63; // top of platform
+
+      for (const s of stories) {
+        // Story body.
+        box(scene, 0, y + s.h / 2, 0, s.w, s.h, s.d, palette.wallRed);
+
+        // Dark trim at the four vertical corners.
+        addCornerPillars(s.w, s.d, y, s.h, palette.wallDark);
+
+        // Roof above this story.
+        addRoof(y + s.h, s.rw, s.rd, s.rt, s.layers);
+
+        // Next story starts at the top of this roof.
+        y += s.h + s.rt;
+      }
+
+      // Spire on top of the pagoda.
+      const goldOpts = { roughness: 0.35, metalness: 0.25 };
+      box(scene, 0, y + 1.4, 0, 1.4, 2.8, 1.4, palette.gold, goldOpts);
+      box(scene, 0, y + 4.1, 0, 1.0, 2.6, 1.0, palette.gold, goldOpts);
+      box(scene, 0, y + 6.6, 0, 0.7, 2.0, 0.7, palette.gold, goldOpts);
+      box(scene, 0, y + 8.9, 0, 0.45, 1.6, 0.45, palette.gold, goldOpts);
+      box(scene, 0, y + 10.8, 0, 0.3, 1.2, 0.3, palette.gold, goldOpts);
+    }
+
+    function makeTree(x, z, s = 1) {
+      // Trunk.
+      box(scene, x, 1.8 * s, z, 0.75 * s, 3.6 * s, 0.75 * s, palette.bark);
+
+      // Simple voxel branches.
+      box(scene, x + 1.35 * s, 3.5 * s, z - 0.65 * s, 2.2 * s, 0.5 * s, 0.5 * s, palette.bark, { rz: 0.35 });
+      box(scene, x - 1.25 * s, 3.7 * s, z + 0.75 * s, 2.0 * s, 0.5 * s, 0.5 * s, palette.bark, { rz: -0.3 });
+
+      // Cherry blossom crown made from small cubes.
+      const count = 13;
+      for (let i = 0; i < count; i++) {
+        const rx = (Math.random() - 0.5) * 3.7 * s;
+        const rz = (Math.random() - 0.5) * 3.7 * s;
+        const ry = 4.2 * s + Math.random() * 2.7 * s;
+        const size = (0.55 + Math.random() * 1.2) * s;
+
+        box(
+          scene,
+          x + rx,
+          ry,
+          z + rz,
+          size,
+          size * 0.75,
+          size,
+          blossomColors[i % blossomColors.length]
+        );
+      }
+    }
+
+    buildTerrain();
+    buildStonePath();
+
+    buildTorii(0, 32, 1.18);
+
+    buildStoneLantern(4.8, 23, 0.95);
+    buildStoneLantern(-4.8, 23, 0.95);
+    buildStoneLantern(-4.6, 13, 0.85);
+    buildStoneLantern(4.6, 13, 0.85);
+
+    buildPagoda();
+
+    const treeSpots = [
+      [-20, -12, 1.0],
+      [22, -14, 0.9],
+      [-28, 10, 1.15],
+      [26, 9, 1.0],
+      [-16, 23, 0.85],
+      [14, 25, 0.8],
+      [-30, -2, 0.95],
+      [30, -28, 1.0],
+      [4, -24, 0.75],
+      [-12, 4, 0.7]
+    ];
+
+    for (const spot of treeSpots) {
+      makeTree(spot[0], spot[1], spot[2]);
+    }
+
+    // Falling blossom petals, made from small cubes.
+    const petals = [];
+
+    function resetPetal(petal, initial = false) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 18 + Math.random() * 52;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const y = initial ? 35 + Math.random() * 45 : 65 + Math.random() * 25;
+
+      petal.mesh.position.set(x, y, z);
+      petal.spinX = (Math.random() - 0.5) * 1.2;
+      petal.spinY = (Math.random() - 0.5) * 1.6;
+      petal.spinZ = (Math.random() - 0.5) * 1.2;
+      petal.swayAmp = 0.35 + Math.random() * 0.85;
+      petal.swaySpeed = 0.25 + Math.random() * 0.75;
+      petal.phase = Math.random() * Math.PI * 2;
+    }
+
+    for (let i = 0; i < 110; i++) {
+      const petalMesh = new THREE.Mesh(
+        cubeGeo,
+        getMaterial(petalColors[i % petalColors.length], {
+          transparent: true,
+          opacity: 0.88,
+          roughness: 0.62
+        })
+      );
+
+      petalMesh.scale.set(0.34, 0.075, 0.24);
+      petalMesh.castShadow = false;
+      petalMesh.receiveShadow = false;
+      scene.add(petalMesh);
+
+      const petal = {
+        mesh: petalMesh,
+        vy: 1.6 + Math.random() * 2.4,
+        vx: (Math.random() - 0.5) * 0.35,
+        vz: (Math.random() - 0.5) * 0.35,
+        spinX: 0,
+        spinY: 0,
+        spinZ: 0,
+        swayAmp: 0,
+        swaySpeed: 0,
+        phase: 0
+      };
+
+      resetPetal(petal, true);
+      petals.push(petal);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const time = clock.elapsedTime;
+
+      // Slow orbit.
+      cameraAngle += dt * 0.038;
+      const radius = 86;
+      const height = 34 + Math.sin(time * 0.08) * 5;
+      camera.position.set(Math.cos(cameraAngle) * radius, height, Math.sin(cameraAngle) * radius);
+      camera.lookAt(0, 12, 0);
+
+      // Slow drifting petals.
+      for (const p of petals) {
+        p.mesh.position.x += p.vx * dt + Math.sin(time * p.swaySpeed + p.phase) * p.swayAmp * dt;
+        p.mesh.position.z += p.vz * dt + Math.cos(time * p.swaySpeed * 0.9 + p.phase) * p.swayAmp * dt;
+        p.mesh.position.y -= p.vy * dt;
+
+        p.mesh.rotation.x += p.spinX * dt;
+        p.mesh.rotation.y += p.spinY * dt;
+        p.mesh.rotation.z += p.spinZ * dt;
+
+        if (p.mesh.position.y < -0.5) {
+          resetPetal(p, false);
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>

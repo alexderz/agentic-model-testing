@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Voxel Japanese Pagoda Scene</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #eaf6ff; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- Renderer / Scene ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe8ef);
+scene.fog = new THREE.Fog(0xcfe8ef, 30, 70);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(18, 10, 18);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+// ---------- Lights ----------
+const hemi = new THREE.HemisphereLight(0xfff3e0, 0x8fbc8f, 0.55);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xfff1d6, 1.4);
+sun.position.set(14, 22, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -22;
+sun.shadow.camera.right = 22;
+sun.shadow.camera.top = 22;
+sun.shadow.camera.bottom = -22;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 60;
+sun.shadow.bias = -0.0004;
+scene.add(sun);
+
+// ---------- Materials ----------
+const mat = (color) => new THREE.MeshLambertMaterial({ color });
+const mats = {
+  grass: mat(0x6fbf5a),
+  stoneA: mat(0x9aa0a6),
+  stoneB: mat(0x7e858c),
+  stoneC: mat(0xb7bcc2),
+  wood: mat(0x8a5a3b),
+  eave: mat(0x3e2f28),
+  gold: mat(0xf2c14e),
+  trunk: mat(0x6b4226),
+  petalPink: mat(0xffb7c9),
+  pond: mat(0x3fa7c4),
+  red: mat(0xc23b22),
+  rock: mat(0x8b9096)
+};
+
+function box(w, h, d, material, x, y, z, parent = scene, cast = true, receive = true) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = receive;
+  parent.add(mesh);
+  return mesh;
+}
+
+// ---------- Ground ----------
+box(48, 1, 48, mats.grass, 0, -0.5, 0, scene, false, true);
+
+// ---------- Stone platform ----------
+box(13, 0.6, 13, mats.stoneA, 0, 0.3, 0);
+box(11, 0.6, 11, mats.stoneB, 0, 0.9, 0);
+box(9, 0.6, 9, mats.stoneC, 0, 1.4, 0);
+
+const baseY = 1.7;
+
+// ---------- Five-story pagoda ----------
+const pagoda = new THREE.Group();
+scene.add(pagoda);
+
+let y = baseY;
+const stories = 5;
+for (let i = 0; i < stories; i++) {
+  const w = 6.8 - i * 0.75;      // shrinking width per story
+  const bodyH = 1.5;
+  // timber body
+  box(w * 0.78, bodyH, w * 0.78, mats.wood, 0, y + bodyH / 2, 0, pagoda);
+  // eave slab
+  const eaveY = y + bodyH + 0.22;
+  box(w + 1.7, 0.45, w + 1.7, mats.eave, 0, eaveY, 0, pagoda);
+  // upturned corners
+  const off = (w + 1.55) / 2;
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  corners.forEach(([sx, sz]) => {
+    box(0.4, 0.55, 0.4, mats.eave, sx * off, eaveY + 0.42, sz * off, pagoda);
+  });
+  y += 1.95;
+}
+
+// Spire (stacked tapering pieces + gold tip)
+box(1.6, 0.35, 1.6, mats.wood, 0, y + 0.15, 0, pagoda);
+box(1.05, 0.5, 1.05, mats.wood, 0, y + 0.55, 0, pagoda);
+box(0.65, 0.55, 0.65, mats.wood, 0, y + 0.95, 0, pagoda);
+box(0.32, 0.7, 0.32, mats.gold, 0, y + 1.45, 0, pagoda);
+
+// ---------- Cherry blossom trees ----------
+function blossomTree(x, z, scale = 1) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  scene.add(group);
+
+  // trunk: stacked slightly offset segments
+  box(0.55 * scale, 1.0 * scale, 0.55 * scale, mats.trunk, 0, 0.5 * scale, 0, group);
+  box(0.45 * scale, 0.9 * scale, 0.45 * scale, mats.trunk, 0.25 * scale, 1.3 * scale, 0.1 * scale, group);
+  box(0.38 * scale, 0.8 * scale, 0.38 * scale, mats.trunk, -0.1 * scale, 1.9 * scale, 0, group);
+
+  // canopy clusters
+  const top = 2.5 * scale;
+  const clusters = [
+    [0, 2.9, 0, 1.7],
+    [0.9, 2.55, 0.3, 1.15],
+    [-0.85, 2.6, -0.35, 1.1],
+    [0.1, 3.25, -0.5, 1.0],
+    [-0.35, 3.0, 0.75, 0.95]
+  ];
+  clusters.forEach(([cx, cy, cz, size]) => {
+    box(size * scale, size * 0.85 * scale, size * scale, mats.petalPink, cx, cy, cz, group);
+  });
+  return group;
+}
+blossomTree(-7.2, 2.6, 1.05);
+blossomTree(6.6, -4.4, 0.95);
+blossomTree(-4.8, -6.2, 0.8);
+
+// ---------- Small pond ----------
+const pondGroup = new THREE.Group();
+scene.add(pondGroup);
+for (let ix = -2; ix <= 2; ix++) {
+  for (let iz = -1; iz <= 1; iz++) {
+    const edge = Math.abs(ix) === 2 && Math.abs(iz) === 1;
+    if (edge) continue;
+    box(1.05, 0.28, 1.05, mats.pond, 5.6 + ix * 1.08, 0.14, 5.4 + iz * 1.15, pondGroup, false, true);
+  }
+}
+
+// ---------- Red torii gate ----------
+const torii = new THREE.Group();
+torii.position.set(0, 0, 10.5);
+scene.add(torii);
+box(0.38, 2.7, 0.38, mats.red, -1.45, 1.35, 0, torii);
+box(0.38, 2.7, 0.38, mats.red, 1.45, 1.35, 0, torii);
+box(3.9, 0.42, 0.5, mats.red, 0, 2.85, 0, torii);
+box(3.0, 0.34, 0.42, mats.red, 0, 2.15, 0, torii);
+box(0.34, 0.9, 0.34, mats.red, 0, 2.5, 0, torii);
+
+// ---------- Scattered rocks ----------
+[[8.5, 2.2], [-8.2, -3.1], [3.2, -8.6], [-2.6, 8.4]].forEach(([rx, rz], i) => {
+  box(0.7 + (i % 2) * 0.4, 0.5 + (i % 3) * 0.25, 0.7, mats.rock, rx, 0.28, rz);
+});
+
+// ---------- Drifting blossom petals ----------
+const petalCount = 28;
+const petalGeo = new THREE.BoxGeometry(0.22, 0.07, 0.22);
+const petalMat = mat(0xffc4d6);
+const petals = [];
+
+const petalAnchors = [
+  { x: -7.2, z: 2.6, top: 4.6 },
+  { x: 6.6, z: -4.4, top: 4.2 },
+  { x: -4.8, z: -6.2, top: 3.8 }
+];
+for (let i = 0; i < petalCount; i++) {
+  const anchor = petalAnchors[i % petalAnchors.length];
+  const mesh = new THREE.Mesh(petalGeo, petalMat);
+  mesh.castShadow = false;
+  scene.add(mesh);
+  petals.push({
+    mesh,
+    baseX: anchor.x + (Math.random() - 0.5) * 2.6,
+    baseZ: anchor.z + (Math.random() - 0.5) * 2.6,
+    top: anchor.top + Math.random() * 1.6,
+    speed: 0.55 + Math.random() * 0.55,
+    sway: 1.2 + Math.random() * 2.2,
+    phase: Math.random() * Math.PI * 2,
+    spin: (Math.random() - 0.5) * 3
+  });
+  mesh.position.set(mesh.position.x || 0, 0, 0);
+}
+
+// ---------- Animation ----------
+const clock = new THREE.Clock();
+let orbitAngle = Math.PI * 0.35;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const elapsed = clock.getElapsedTime();
+
+  // Slow orbiting camera
+  orbitAngle += 0.0018;
+  const radius = 24;
+  camera.position.set(
+    Math.cos(orbitAngle) * radius,
+    10 + Math.sin(elapsed * 0.4) * 0.8,
+    Math.sin(orbitAngle) * radius
+  );
+  camera.lookAt(0, 4.2, 0);
+
+  // Falling petals
+  petals.forEach((p, i) => {
+    const cycle = (elapsed * p.speed + i * 1.7) % 6;
+    const py = p.top - cycle * 1.1;
+    const px = p.baseX + Math.sin(elapsed * p.sway + p.phase) * 0.7;
+    const pz = p.baseZ + Math.cos(elapsed * p.sway * 0.8 + p.phase) * 0.5;
+    p.mesh.position.set(px, Math.max(py, 0.05), pz);
+    p.mesh.rotation.x = elapsed * p.spin + p.phase;
+    p.mesh.rotation.z = elapsed * p.spin * 0.7 + p.phase;
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+// ---------- Resize ----------
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

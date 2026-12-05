@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxel Pagoda</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Sky Blue
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // --- Lighting ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        sunLight.position.set(50, 100, 50);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.left = -100;
+        sunLight.shadow.camera.right = 100;
+        sunLight.shadow.camera.top = 100;
+        sunLight.shadow.camera.bottom = -100;
+        scene.add(sunLight);
+
+        // --- Helper: Create Voxel Box ---
+        function createVoxel(w, h, d, color, x, y, z, castShadow = true, receiveShadow = true) {
+            const geometry = new THREE.BoxGeometry(w, h, d);
+            const material = new THREE.MeshStandardMaterial({ color: color });
+            const cube = new THREE.Mesh(geometry, material);
+            cube.position.set(x, y, z);
+            if (castShadow) cube.castShadow = true;
+            if (receiveShadow) cube.receiveShadow = true;
+            scene.add(cube);
+            return cube;
+        }
+
+        // --- Environment: Ground and Pond ---
+        // Ground (Grass)
+        createVoxel(100, 0.5, 100, 0x44aa44, 0, -0.25, 0, false, true);
+
+        // Pond
+        const pondSize = 15;
+        for(let i = -5; i < 5; i++) {
+            for(let j = -5; j < 5; j++) {
+                createVoxel(1, 0.4, 1, 0x4444ff, i, -0.1, j, false, true);
+            }
+        }
+
+        // --- Torii Gate ---
+        const toriiColor = 0xaa0000;
+        // Pillars
+        createVoxel(1, 6, 1, toriiColor, -4, 2.5, -10);
+        createVoxel(1, 6, 1, toriiColor, 4, 2.5, -10);
+        // Horizontal beams (simplified)
+        createVoxel(10, 1, 1.5, toriiColor, 0, 6, -10);
+        createVoxel(3, 1, 2, toriiColor, 0, 6.5, -10);
+
+        // --- Stone Platform ---
+        const platformSize = 20;
+        for(let x = -10; x < 10; x++) {
+            for(let z = -10; z < 10; z++) {
+                // Avoid pond area
+                if (Math.abs(x) < 7 && Math.abs(z) < 7) continue;
+                createVoxel(1, 1, 1, 0x888888, x, 0.5, z, false, true);
+            }
+        }
+
+        // --- Pagoda ---
+        const pagodaBaseY = 1;
+        const pagodaColors = {
+            structure: 0x882222, // Dark red
+            eave: 0x333333,     // Dark grey/black
+            gold: 0xffd700,     // Gold spire
+            roof: 0x224422      // Dark green tiles
+        };
+
+        function createPagodaFloor(floor, width, height, eavesWidth) {
+            const yOffset = floor * 4;
+            // Main structure
+            createVoxel(width, height, width, pagodaColors.structure, 0, pagodaBaseY + yOffset + height/2, 0);
+            // Eaves (Simplified as a single wide box for voxel effect)
+            createVoxel(eavesWidth, 0.5, eavesWidth, pagodaColors.roof, 0, pagodaBaseY + yOffset + height, 0);
+            // Pillars at corners
+            const cornerOffset = width/2 - 0.2;
+            const cornerEaveOffset = eavesWidth/2 - 0.2;
+            [ [-1,-1], [1,-1], [-1,1], [1,1] ].forEach(c => {
+                createVoxel(1, height, 1, pagodaColors.structure, c[0]*cornerOffset, pagodaBaseY + yOffset + height/2, c[1]*cornerOffset);
+            });
+        }
+
+        // 5 Floors
+        createPagodaFloor(0, 6, 3, 8);
+        createPagodaFloor(1, 5, 3, 7);
+        createPagodaFloor(2, 4, 3, 6);
+        createPagodaFloor(3, 3, 3, 5);
+        createPagodaFloor(4, 2, 3, 4);
+
+        // Spire
+        createVoxel(0.5, 4, 0.5, pagodaColors.gold, 0, pagodaBaseY + 15, 0);
+
+        // --- Cherry Blossom Trees ---
+        function createTree(x, z) {
+            // Trunk
+            createVoxel(1, 4, 1, 0x5d4037, x, 2, z);
+            // Leaves (Pink cubes)
+            for(let i=0; i<12; i++) {
+                const px = (Math.random() - 0.5) * 4;
+                const py = 4 + Math.random() * 3;
+                const pz = (Math.random() - 0.5) * 4;
+                createVoxel(1.5, 1.5, 1.5, 0xffb7c5, x + px, py, z + pz);
+            }
+        }
+
+        createTree(12, 12);
+        createTree(-12, 12);
+        createTree(12, -12);
+        createTree(-12, -12);
+
+        // --- Particles (Blossom Petals) ---
+        const petalCount = 100;
+        const petals = [];
+        const petalGeometry = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+        const petalMaterial = new THREE.MeshBasicMaterial({ color: 0xffb7c5 });
+
+        for (let i = 0; i < petalCount; i++) {
+            const petal = new THREE.Mesh(petalGeometry, petalMaterial);
+            petal.position.set(
+                (Math.random() - 0.5) * 60,
+                10 + Math.random() * 20,
+                (Math.random() - 0.5) * 60
+            );
+            const velocity = new THREE.Vector3(
+                (Math.random() - 0.5) * 0.02,
+                -0.02 - Math.random() * 0.02,
+                (Math.random() - 0.5) * 0.02
+            );
+            scene.add(petal);
+            petals.push({ mesh: petal, velocity: velocity });
+        }
+
+        // --- Animation Loop ---
+        camera.position.set(30, 30, 30);
+        controls.update();
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Orbit camera
+            const time = Date.now() * 0.0005;
+            camera.position.x = Math.cos(time) * 40;
+            camera.position.z = Math.sin(time) * 40;
+            camera.position.y = 25;
+            controls.update();
+
+            // Animate petals
+            petals.forEach(p => {
+                p.mesh.position.add(p.velocity);
+                p.mesh.rotation.x += 0.01;
+                p.mesh.rotation.y += 0.01;
+
+                if (p.mesh.position.y < 0) {
+                    p.mesh.position.y = 30;
+                    p.mesh.position.x = (Math.random() - 0.5) * 60;
+                    p.mesh.position.z = (Math.random() - 0.5) * 60;
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

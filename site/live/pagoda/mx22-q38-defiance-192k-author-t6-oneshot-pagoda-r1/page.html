@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Sakura Pagoda — Voxel Scene</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#1a1220; }
+  canvas { display:block; }
+  .hud {
+    position:fixed; left:20px; bottom:18px; pointer-events:none;
+    font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",Georgia,serif;
+    color:#fff; opacity:.92; text-shadow:0 1px 10px rgba(40,20,50,.55);
+    user-select:none;
+  }
+  .hud .jp { font-size:26px; letter-spacing:.28em; }
+  .hud .en { font-size:11px; letter-spacing:.34em; text-transform:uppercase; margin-top:5px; opacity:.85; }
+  .hud .hint { font-size:11px; letter-spacing:.12em; margin-top:9px; opacity:.6; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div class="hud">
+  <div class="jp">五重の塔</div>
+  <div class="en">Sakura Grove · Voxel Study</div>
+  <div class="hint">drag to look · scroll to zoom · click for petals</div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ---------- deterministic randomness ---------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const R = mulberry32(0x5a2f);
+const rand = (a=0,b=1)=>a+(b-a)*R();
+const pick = arr => arr[(R()*arr.length)|0];
+function jitter(hex, amt=0.07){
+  const c=new THREE.Color(hex), h={};
+  c.getHSL(h);
+  c.setHSL(h.h, Math.min(1,h.s*(1+(R()-0.5)*0.25)), Math.max(0,Math.min(1,h.l+(R()-0.5)*amt*2)));
+  return c;
+}
+
+/* ---------- renderer / scene / camera ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf6e4d3, 60, 150);
+
+function makeSky(){
+  const c=document.createElement('canvas'); c.width=16; c.height=256;
+  const g=c.getContext('2d'), gr=g.createLinearGradient(0,0,0,256);
+  gr.addColorStop(0.00,'#6faede');
+  gr.addColorStop(0.45,'#a9d4ea');
+  gr.addColorStop(0.72,'#e8e2d8');
+  gr.addColorStop(0.88,'#ffd9bd');
+  gr.addColorStop(1.00,'#ffc9a3');
+  g.fillStyle=gr; g.fillRect(0,0,16,256);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+scene.background = makeSky();
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth/innerHeight, 0.5, 500);
+const lookTarget = new THREE.Vector3(0,11,0);
+
+/* ---------- lights ---------- */
+scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x9a8465, 0.6));
+const sun = new THREE.DirectionalLight(0xffe3bd, 2.3);
+sun.position.set(26, 40, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera, { left:-38, right:38, top:42, bottom:-34, near:5, far:120 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.6;
+scene.add(sun, sun.target);
+
+/* ---------- voxel builder ---------- */
+const boxes = [];
+function addBox(x,y,z,w,h,d,color){ boxes.push({x,y,z,w,h,d,color}); }
+
+/* ---------- layout helpers ---------- */
+const POND = { x:13, z:8, rx:5.4, rz:4.4 };
+const pd = (x,z)=>{ const dx=(x-POND.x)/POND.rx, dz=(z-POND.z)/POND.rz; return dx*dx+dz*dz; };
+const underPlatform = (x,z)=> x>=-8 && x<=8 && z>=-8 && z<=8;
+const inPond = (x,z)=> pd(x,z) < 0.8;
+
+/* ---------- ground (grass + earth diorama base) ---------- */
+addBox(0,-1,0,56,2,56, new THREE.Color(0x6d4f35));           // earth base
+for(let x=-28;x<28;x++) for(let z=-28;z<28;z++){
+  if(underPlatform(x,z)) continue;
+  if(inPond(x,z)) continue;
+  let c;
+  if(R()<0.06) c = jitter(0x9cc27b,0.1);
+  else         c = jitter(0x6fae57,0.12);
+  addBox(x,0.5,z,1,1,1,c);
+}
+/* wildflowers */
+for(let i=0;i<26;i++){
+  const x=(R()*52-26)|0, z=(R()*52-26)|0;
+  if(underPlatform(x,z)||inPond(x,z)) continue;
+  addBox(x,1.1,z,0.5,0.2,0.5, new THREE.Color(pick([0xffffff,0xfff2a8,0xffd9e6])));
+}
+/* scattered rocks */
+for(let i=0;i<14;i++){
+  const x=(R()*52-26)|0, z=(R()*52-26)|0;
+  if(underPlatform(x,z)||inPond(x,z)) continue;
+  const s = R()<0.5?1:2;
+  addBox(x,0.5,z,s,1,s, jitter(0x9aa0a6,0.08));
+}
+
+/* ---------- pond (animated water cubes + stone rim) ---------- */
+const waterGeo = new THREE.BoxGeometry(1,0.8,1);
+const waterMats = [0x3f7fae,0x4a8ab8,0x5c9cc9].map(c=>new THREE.MeshLambertMaterial({color:c}));
+const waterCubes = [];
+for(let x=-28;x<28;x++) for(let z=-28;z<28;z++){
+  const d = pd(x,z);
+  if(d < 0.8){
+    const m = new THREE.Mesh(waterGeo, waterMats[(R()*3)|0]);
+    m.position.set(x,0.4,z);
+    m.receiveShadow = true;
+    m.userData = { base:0.4, phase:R()*6.28, speed:0.8+R()*0.8, amp:0.035+R()*0.03 };
+    scene.add(m); waterCubes.push(m);
+  } else if(d < 1.15){
+    addBox(x,0.5,z,1,1,1, jitter(0xa8a29a,0.1));
+  }
+}
+/* petals resting on the water */
+for(let i=0;i<7;i++){
+  const a=R()*6.28, r=R()*0.5;
+  addBox(POND.x+Math.cos(a)*POND.rx*r, 0.86, POND.z+Math.sin(a)*POND.rz*r, 0.4,0.12,0.4, new THREE.Color(pick([0xffc9d6,0xffb7c9])));
+}
+
+/* ---------- stone platform ---------- */
+addBox(0,1.5,0,16,1,16, new THREE.Color(0x9b948c));          // lower tier
+for(let x=-6;x<6;x++) for(let z=-6;z<6;z++)                 // upper tier, per-stone
+  addBox(x,2.5,z,1,1,1, jitter(0xb3aca3,0.08));
+addBox(0,1.5,8.5,3,1,1, new THREE.Color(0x9b948c));         // front step
+for(let z=9;z<=13;z++) for(let x=-1;x<=1;x++)               // flagstone path
+  addBox(x,0.5,z,1,1,1, jitter(0xcfc6b4,0.07));
+
+/* ---------- five-story pagoda ---------- */
+const PLASTER=0xf1e7d2, WOOD=0x5d4630, RED=0xd9482f, ROOF=0x3a4550, BRONZE=0x8b93a1, GOLD=0xe0b34c;
+
+function perimeter(s){
+  const out=[], m=s/2-0.5, step=(s%2)?1:1, c0=(s%2)?(s-1)/2:s/2-0.5;
+  for(let i=-c0;i<=c0;i+=step) for(let j=-c0;j<=c0;j+=step)
+    if(Math.max(Math.abs(i),Math.abs(j))===m) out.push([i,j]);
+  return out;
+}
+function roof(size, yRoof, upturn){
+  const m=size/2-0.5;
+  for(let i=-m;i<=m;i++) for(let j=-m;j<=m;j++){
+    const corner = Math.min(m-Math.abs(i), m-Math.abs(j)) + 1;
+    const lift = corner<=upturn ? upturn-corner+1 : 0;
+    addBox(i, yRoof+0.5+lift, j, 1,1,1, jitter(ROOF,0.06));
+  }
+}
+const bodySizes=[9,8,7,6,5], roofSizes=[13,12,11,10,9], upturns=[2,2,2,3,3];
+for(let i=0;i<5;i++){
+  const s=bodySizes[i], yB=3+i*4, m=s/2-0.5;
+  addBox(0,yB+1.5,0,s,3,s, jitter(PLASTER,0.05));                       // plaster body
+  for(const [px,pz] of [[m,m],[m,-m],[-m,m],[-m,-m]])                   // corner posts
+    addBox(px,yB+1.5,pz,1,3,1, jitter(WOOD,0.06));
+  for(const [px,pz] of perimeter(s))                                    // vermillion band under roof
+    addBox(px,yB+2.5,pz,1,1,1, jitter(RED,0.08));
+  if(i===0){                                                            // entrance
+    addBox(0,yB+1.2,m+0.5,2,2.4,1, new THREE.Color(0xb83a26));
+    addBox(0,yB+2.9,m+0.5,2.6,0.5,1, new THREE.Color(WOOD));
+  } else {                                                              // windows
+    addBox(0,yB+1.6,m+0.5,1.2,1.2,1, new THREE.Color(0x2a2622));
+    addBox(m+0.5,yB+1.6,0,1,1.2,1.2, new THREE.Color(0x2a2622));
+  }
+  roof(roofSizes[i], yB+3, upturns[i]);
+}
+/* spire (sorin): shaft, three rings, gold jewel */
+addBox(0,23.5,0,3,1,3, new THREE.Color(0x4a4f58));
+addBox(0,26.5,0,1,7,1, new THREE.Color(BRONZE));
+for(const y of [25,27,29])
+  for(const [rx,rz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]])
+    addBox(rx,y+0.5,rz,1,1,1, new THREE.Color(BRONZE));
+addBox(0,30.5,0,1,1,1, new THREE.Color(GOLD));
+
+/* ---------- red torii gate ---------- */
+const TCX=0, TCZ=14;
+for(const px of [-2.5,2.5]) addBox(px,3.5,TCZ,1,5,1, jitter(0xe0452f,0.07)); // pillars
+addBox(TCX,5.5,TCZ,7,1,1, new THREE.Color(0xd63e2a));                      // nuki
+addBox(TCX,6.5,TCZ,7,1,1, new THREE.Color(0xe0452f));                      // shimaki
+for(let i=-3.5;i<=3.5;i+=1){                                               // kasagi, upturned ends
+  const lift = Math.abs(i)>=3.5 ? 1 : 0;
+  addBox(TCX+i,7.5+lift,TCZ,1,1,1, jitter(0xe0452f,0.07));
+}
+addBox(TCX,6.5,TCZ+0.5,1,1,1, new THREE.Color(0xc23a24));                  // plaque
+
+/* ---------- stone lanterns ---------- */
+function lantern(x,z){
+  addBox(x,1.5,z,2,1,2, jitter(0x9aa0a6,0.08));
+  addBox(x,3,z,1,2,1, new THREE.Color(0xa4aaa9));
+  addBox(x,5,z,3,1,3, new THREE.Color(0x9aa0a6));
+  addBox(x,5,z+1.5,1,1,1, new THREE.Color(0x2b2b2b));
+  addBox(x,6,z,2,1,2, new THREE.Color(0x8d949a));
+  addBox(x,7,z,1,1,1, new THREE.Color(0x9aa0a6));
+}
+lantern(-4,10); lantern(4,10);
+
+/* ---------- cherry blossom trees ---------- */
+const PINKS=[0xffc9d6,0xffb7c9,0xff9fb9,0xffd9e2,0xffc2d1];
+const trees=[];
+function tree(x,z,scale=1,seed=1){
+  const rs=mulberry32(seed);
+  const rr=(a=0,b=1)=>a+(b-a)*rs();
+  const trunkH = Math.round(4+rr(0,2));
+  for(let y=1;y<=trunkH;y++) addBox(x,y+0.5,z,1,1,1, jitter(0x6b4a33,0.08));
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  const nB = 2+(rs()<0.5?1:0);
+  const used=new Set();
+  for(let b=0;b<nB;b++){
+    const d=dirs[used.size<dirs.length? (used.add(dirs.indexOf(dirs[(rs()*dirs.length)|0])),(rs()*dirs.length)|0) : (rs()*dirs.length)|0];
+    const by = 3+rr(0,Math.max(0,trunkH-2));
+    for(let k=1;k<=2+rr(0,2);k++) addBox(x+d[0]*k, by+0.5, z+d[1]*k, 1,1,1, jitter(0x6b4a33,0.08));
+  }
+  const cy = trunkH+1.5, r = 3.4*scale;
+  for(let dx=-5;dx<=5;dx++) for(let dy=-3;dy<=4;dy++) for(let dz=-5;dz<=5;dz++){
+    const dist=Math.sqrt(dx*dx+(dy*0.9*dy)+(dz*dz));
+    if(dist>r) continue;
+    if(rs()<0.14) continue;
+    addBox(x+dx, cy+dy+0.5, z+dz, 1,1,1, new THREE.Color(pick(PINKS)));
+  }
+  trees.push({x, y:cy+3.2, z, r});
+}
+tree(-12, 10, 1.05, 11);
+tree( 11,-11, 1.00, 22);
+tree(-14, -7, 0.95, 33);
+tree( 16, 13, 0.80, 44);
+
+/* ---------- merge all static voxels into one mesh ---------- */
+(function buildVoxels(){
+  const geos = boxes.map(b=>{
+    const g=new THREE.BoxGeometry(b.w,b.h,b.d);
+    const n=g.attributes.position.count, arr=new Float32Array(n*3);
+    for(let i=0;i<n;i++){ arr[i*3]=b.color.r; arr[i*3+1]=b.color.g; arr[i*3+2]=b.color.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr,3));
+    g.translate(b.x,b.y,b.z);
+    return g;
+  });
+  const merged = mergeGeometries(geos,false);
+  geos.forEach(g=>g.dispose());
+  const mesh = new THREE.Mesh(merged, new THREE.MeshLambertMaterial({vertexColors:true}));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+})();
+
+/* ---------- drifting petals (instanced cubes) ---------- */
+const PETALS = 90;
+const petalMesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.22,0.06,0.16),
+  new THREE.MeshLambertMaterial({color:0xffffff}), PETALS);
+petalMesh.instanceMatrix.setUsage(THREE.DynamicDrawDraw !== undefined ? THREE.DynamicDrawUsage : THREE.DynamicDrawUsage);
+petalMesh.castShadow = false;
+scene.add(petalMesh);
+
+const petalCols=[0xffd9e2,0xffc9d6,0xffb7c9,0xffe6ee].map(c=>new THREE.Color(c));
+const petals=[];
+function spawnPetal(p, burst=false, bx=0,bz=0){
+  if(burst){
+    p.x=bx+rand(-2,2); p.y=rand(1,4); p.z=bz+rand(-2,2);
+    p.vx=rand(-2,2); p.vy=rand(1,3); p.vz=rand(-2,2);
+  } else {
+    const t = R()<0.7 ? pick(trees) : null;
+    if(t){ p.x=t.x+rand(-t.r,t.r); p.y=t.y+rand(-1,2); p.z=t.z+rand(-t.r,t.r); }
+    else  { p.x=rand(-24,24); p.y=rand(14,22); p.z=rand(-24,24); }
+    p.vx=rand(-0.4,0.4); p.vy=-rand(0.5,1.1); p.vz=rand(-0.4,0.4);
+  }
+  p.sway=rand(1.5,3); p.amp=rand(0.3,0.8); p.ph=R()*6.28;
+  p.rx=rand(-3,3); p.ry=rand(-3,3); p.rz=rand(-3,3);
+  petalMesh.setColorAt(petals.indexOf(p), petalCols[(R()*petalCols.length)|0]);
+}
+for(let i=0;i<PETALS;i++){ const p={}; petals.push(p); spawnPetal(p); }
+petalMesh.instanceColor.needsUpdate = true;
+
+const dummy = new THREE.Object3D();
+function updatePetals(dt,t){
+  for(let i=0;i<PETALS;i++){
+    const p=petals[i];
+    p.x += (p.vx + Math.sin(t*p.sway+p.ph)*p.amp)*dt;
+    p.z += (p.vz + Math.cos(t*p.sway*0.9+p.ph)*p.amp*0.7)*dt;
+    p.y += p.vy*dt;
+    if(p.y<0.12){
+      if(R()<0.6) spawnPetal(p);
+      else { p.y=0.12; p.rest=1.2; p.vx=p.vz=p.vy=0; }
+    }
+    if(p.rest){ p.rest-=dt; if(p.rest<=0) spawnPetal(p); }
+    dummy.position.set(p.x,p.y,p.z);
+    dummy.rotation.set(p.rx+t*p.rx*0.5, p.ry+t*p.ry*0.5, p.rz+t*p.rz*0.5);
+    dummy.updateMatrix();
+    petalMesh.setMatrixAt(i,dummy.matrix);
+  }
+  petalMesh.instanceMatrix.needsUpdate = true;
+}
+
+/* ---------- camera orbit + interaction ---------- */
+let angle=0.9, radius=36, targetR=36, dragging=false, lastX=0, lastY=0, bobPhase=0;
+const el = renderer.domElement;
+el.addEventListener('pointerdown', e=>{ dragging=true; lastX=e.clientX; lastY=e.clientY; });
+addEventListener('pointerup',   ()=> dragging=false);
+addEventListener('pointermove', e=>{
+  if(!dragging) return;
+  angle   += (e.clientX-lastX)*0.005;
+  bobPhase = THREE.MathUtils.clamp(bobPhase+(e.clientY-lastY)*0.02, -6, 10);
+  lastX=e.clientX; lastY=e.clientY;
+});
+el.addEventListener('wheel', e=>{
+  e.preventDefault();
+  targetR = THREE.MathUtils.clamp(targetR + e.deltaY*0.02, 18, 62);
+},{passive:false});
+el.addEventListener('click', e=>{
+  if(Math.hypot(e.clientX-lastX, e.clientY-lastY)>6) return;
+  const n=new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1).unproject(camera);
+  const dir=n.sub(camera.position).normalize();
+  const t=Math.max(0.1,(lookTarget.clone().sub(camera.position)).dot(dir)/(n.sub(camera.position).dot(dir)));
+  const pt=camera.position.clone().add(dir.multiplyScalar(t));
+  for(let i=0;i<26;i++) spawnPetal(petals[(R()*PETALS)|0], true, pt.x, pt.z);
+});
+
+/* ---------- main loop ---------- */
+const clock = new THREE.Clock();
+function tick(){
+  requestAnimationFrame(tick);
+  const dt=Math.min(clock.getDelta(),0.05), t=clock.elapsedTime;
+  if(!dragging) angle += dt*0.05;
+  radius += (targetR-radius)*Math.min(1,dt*4);
+  const h = 14.5 + Math.sin(t*0.12)*2.2 + bobPhase;
+  camera.position.set(Math.cos(angle)*radius, h, Math.sin(angle)*radius);
+  camera.lookAt(lookTarget);
+  for(const w of waterCubes)
+    w.position.y = w.userData.base + Math.sin(t*w.userData.speed+w.userData.phase)*w.userData.amp;
+  updatePetals(dt,t);
+  renderer.render(scene,camera);
+}
+tick();
+
+addEventListener('resize', ()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>

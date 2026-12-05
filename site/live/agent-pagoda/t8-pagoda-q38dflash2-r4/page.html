@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #bfe0f2; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(1);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const SKY = 0xbfe0f2;
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 70, 170);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
+
+const hemi = new THREE.HemisphereLight(0xf2ecd9, 0x9c8b6c, 2.8);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0d8, 3.0);
+sun.position.set(40, 36, 26);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera;
+sc.left = -42; sc.right = 42; sc.top = 42; sc.bottom = -42; sc.near = 8; sc.far = 140;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.5;
+scene.add(sun);
+scene.add(sun.target);
+
+let seed = 20261020;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+const _c = new THREE.Color();
+function jit(hex, amt) {
+  _c.set(hex);
+  const h = { h: 0, s: 0, l: 0 };
+  _c.getHSL(h);
+  _c.setHSL(h.h, h.s, THREE.MathUtils.clamp(h.l + (rnd() * 2 - 1) * amt, 0.02, 0.98));
+  return _c.clone();
+}
+
+const V = [];
+function put(x, y, z, c) { V.push([x, y, z, typeof c === 'number' ? new THREE.Color(c) : c]); }
+function box(x0, y0, z0, x1, y1, z1, hex, amt) {
+  for (let x = x0; x <= x1; x++)
+    for (let y = y0; y <= y1; y++)
+      for (let z = z0; z <= z1; z++)
+        put(x, y, z, amt ? jit(hex, amt) : new THREE.Color(hex));
+}
+
+const IH = 19;
+const POND = { x: -12, z: 15, r: 5 };
+function pondD2(x, z) { const dx = x - POND.x, dz = z - POND.z; return dx * dx + dz * dz; }
+
+for (let x = -IH; x <= IH; x++)
+  for (let z = -IH; z <= IH; z++) {
+    const d2 = pondD2(x, z);
+    if (d2 <= POND.r * POND.r) {
+      put(x, -1, z, jit(0x4f97c0, 0.05));
+    } else {
+      const rim = d2 <= (POND.r + 1.2) * (POND.r + 1.2);
+      put(x, 0, z, rim ? jit(0x9b9b9b, 0.05) : jit(0x7cb86a, 0.06));
+      put(x, -1, z, jit(0x8a5a3b, 0.07));
+      if (Math.abs(x) <= 15 && Math.abs(z) <= 15) put(x, -2, z, jit(0x7a4e33, 0.07));
+    }
+  }
+
+for (let i = 0; i < 46; i++) {
+  const x = Math.floor(-IH + rnd() * (2 * IH + 1));
+  const z = Math.floor(-IH + rnd() * (2 * IH + 1));
+  if (pondD2(x, z) <= 50) continue;
+  if (Math.abs(x) <= 11 && Math.abs(z) <= 12) continue;
+  if (Math.abs(x - 12) <= 2 && z >= 9 && z <= 16) continue;
+  const fc = [0xfdfdf5, 0xf9c3d0, 0xf5d76e][Math.floor(rnd() * 3)];
+  put(x, 1, z, jit(fc, 0.04));
+}
+[[10, 13], [10, 14], [-16, 11], [9, 12]].forEach(([x, z]) => put(x, 1, z, jit(0x8f8f8f, 0.06)));
+
+box(-10, 1, -10, 10, 1, 10, 0x9b9b9b, 0.05);
+box(-8, 2, -8, 8, 2, 8, 0x8d8d8d, 0.05);
+box(-2, 1, 11, 2, 1, 12, 0x9b9b9b, 0.05);
+
+const WALL = 0xf1e9d6, EAVE = 0x54322a, RED = 0xc2452d, DARK = 0x33241a, GOLD = 0xd9a441;
+for (let i = 0; i < 5; i++) {
+  const b = 6 - i;
+  const y0 = 3 + i * 4;
+  const y1 = y0 + 2;
+  box(-b, y0, -b, b, y1, b, WALL, 0.03);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    box(sx * b, y0, sz * b, sx * b, y1, sz * b, RED, 0.04);
+  box(-1, y0, b, 0, y0 + 1, b, DARK, 0.02);
+  if (b >= 4) {
+    put(-b + 2, y0 + 1, b, DARK);
+    put(b - 2, y0 + 1, b, DARK);
+  }
+  const h = b + 3;
+  const yE = y1 + 1;
+  for (let x = -h; x <= h; x++)
+    for (let z = -h; z <= h; z++) {
+      const m = Math.min(Math.abs(x), Math.abs(z));
+      const lift = Math.max(0, m - (h - 3));
+      put(x, yE + lift, z, jit(EAVE, 0.04));
+    }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    put(sx * h, yE + 4, sz * h, jit(0x6b3a2e, 0.05));
+}
+box(-1, 23, -1, 1, 24, 1, 0x8d8d8d, 0.05);
+box(0, 25, 0, 0, 31, 0, GOLD, 0.05);
+[26, 28, 30].forEach(y => box(-1, y, -1, 1, y, 1, GOLD, 0.05));
+put(0, 32, 0, jit(GOLD, 0.04));
+
+const PINKS = [0xf8c3d0, 0xf4a9bd, 0xfbdbe6];
+function tree(x, z) {
+  const th = 4 + Math.floor(rnd() * 2);
+  box(x, 1, z, x, th, z, 0x6d4a2f, 0.05);
+  put(x + 1, th, z, jit(0x6d4a2f, 0.05));
+  put(x, th, z + 1, jit(0x6d4a2f, 0.05));
+  const cy = th + 2;
+  for (let dx = -3; dx <= 3; dx++)
+    for (let dz = -3; dz <= 3; dz++)
+      for (let dy = -2; dy <= 3; dy++) {
+        const d2 = dx * dx + dz * dz + (dy * 1.35) * (dy * 1.35);
+        if (d2 <= 10.5 && rnd() > 0.08)
+          put(x + dx, cy + dy, z + dz, jit(PINKS[Math.floor(rnd() * 3)], 0.05));
+      }
+  for (const [ox, oz] of [[3, 1], [-3, -1]]) {
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++)
+        for (let dy = -1; dy <= 2; dy++) {
+          const d2 = dx * dx + dz * dz + (dy * 1.5) * (dy * 1.5);
+          if (d2 <= 5.5 && rnd() > 0.1)
+            put(x + ox + dx, cy + dy + 1, z + oz + dz, jit(PINKS[Math.floor(rnd() * 3)], 0.05));
+        }
+  }
+}
+const TREES = [[-15, -10], [15, -12], [-17, 6], [16, 4]];
+TREES.forEach(([x, z]) => tree(x, z));
+
+const TX = 12, TZ = 15;
+put(TX - 3, 0, TZ, jit(0x8f8f8f, 0.05));
+put(TX + 3, 0, TZ, jit(0x8f8f8f, 0.05));
+box(TX - 3, 1, TZ, TX - 3, 6, TZ, 0xd84a2f, 0.04);
+box(TX + 3, 1, TZ, TX + 3, 6, TZ, 0xd84a2f, 0.04);
+box(TX - 4, 5, TZ, TX + 4, 5, TZ, 0xd84a2f, 0.04);
+put(TX, 6, TZ, jit(0xd84a2f, 0.04));
+box(TX - 5, 7, TZ, TX + 5, 7, TZ, 0xd84a2f, 0.04);
+box(TX - 4, 8, TZ, TX + 4, 8, TZ, 0x2e2b28, 0.03);
+put(TX - 5, 8, TZ, jit(0x2e2b28, 0.03));
+put(TX + 5, 8, TZ, jit(0x2e2b28, 0.03));
+
+const LX = -6, LZ = 12;
+put(LX, 1, LZ, jit(0x9b9b9b, 0.05));
+put(LX, 2, LZ, jit(0x9b9b9b, 0.05));
+box(LX - 1, 3, LZ - 1, LX + 1, 3, LZ + 1, 0x8d8d8d, 0.05);
+put(LX, 3, LZ + 1, DARK);
+box(LX - 1, 4, LZ - 1, LX + 1, 4, LZ + 1, 0x9b9b9b, 0.05);
+put(LX, 5, LZ, jit(0x8d8d8d, 0.05));
+
+[[12, 14], [12, 13], [12, 12], [12, 11], [11, 11], [10, 11]].forEach(([x, z]) => put(x, 0, z, jit(0xa3a3a3, 0.05)));
+
+const geo = new THREE.BoxGeometry(1, 1, 1);
+const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const mesh = new THREE.InstancedMesh(geo, mat, V.length);
+const m4 = new THREE.Matrix4();
+for (let i = 0; i < V.length; i++) {
+  const v = V[i];
+  m4.makeTranslation(v[0], v[1], v[2]);
+  mesh.setMatrixAt(i, m4);
+  mesh.setColorAt(i, v[3]);
+}
+mesh.instanceMatrix.needsUpdate = true;
+if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+mesh.castShadow = true;
+mesh.receiveShadow = true;
+scene.add(mesh);
+
+const PCOUNT = 90;
+const pGeo = new THREE.BoxGeometry(0.42, 0.1, 0.3);
+const pMat = new THREE.MeshLambertMaterial({ color: 0xfbd3e0 });
+const petals = new THREE.InstancedMesh(pGeo, pMat, PCOUNT);
+petals.castShadow = true;
+scene.add(petals);
+const pdata = [];
+for (let i = 0; i < PCOUNT; i++) {
+  const tp = TREES[i % TREES.length];
+  pdata.push({
+    x: tp[0] + (rnd() * 2 - 1) * 5,
+    z: tp[1] + (rnd() * 2 - 1) * 5,
+    y: 3 + rnd() * 16,
+    vy: 1.0 + rnd() * 1.4,
+    ph: rnd() * Math.PI * 2,
+    sw: 0.6 + rnd() * 1.2,
+    amp: 0.5 + rnd() * 1.0,
+    rs: (rnd() * 2 - 1) * 2,
+    rx: rnd() * Math.PI,
+    rz: rnd() * Math.PI
+  });
+}
+const dummy = new THREE.Object3D();
+function updatePetals(dt, t) {
+  for (let i = 0; i < PCOUNT; i++) {
+    const p = pdata[i];
+    p.y -= p.vy * dt;
+    if (p.y < 0.6) {
+      const tp = TREES[Math.floor(rnd() * TREES.length)];
+      p.x = tp[0] + (rnd() * 2 - 1) * 5;
+      p.z = tp[1] + (rnd() * 2 - 1) * 5;
+      p.y = 12 + rnd() * 8;
+    }
+    const ox = Math.sin(t * p.sw + p.ph) * p.amp;
+    const oz = Math.cos(t * p.sw * 0.8 + p.ph * 1.7) * p.amp;
+    dummy.position.set(p.x + ox, p.y, p.z + oz);
+    dummy.rotation.set(p.rx + t * p.rs * 0.5, t * p.rs, p.rz + t * p.rs * 0.3);
+    dummy.updateMatrix();
+    petals.setMatrixAt(i, dummy.matrix);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+}
+
+const CAM_R = 44, CAM_H = 19, CAM_SPEED = 0.12;
+const target = new THREE.Vector3(0, 13, 0);
+let lastT = performance.now();
+let elapsed = 0;
+
+function animate() {
+  const now = performance.now();
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  elapsed += dt;
+  const t = elapsed;
+  const a = t * CAM_SPEED;
+  camera.position.set(Math.sin(a) * CAM_R, CAM_H + Math.sin(t * 0.15) * 1.2, Math.cos(a) * CAM_R);
+  camera.lookAt(target);
+  updatePetals(dt, t);
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(animate);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+window.__debug = { renderer, scene, camera, voxels: V.length, petalData: pdata };
+</script>
+</body>
+</html>

@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800"
+     role="img" aria-label="Animated brass clockwork orrery: six planets orbit the sun at their real relative speeds while meshing gears turn and day-night shadows sweep over each planet.">
+  <defs>
+    <radialGradient id="plate" cx="50%" cy="50%" r="52%">
+      <stop offset="0"   stop-color="#5b4326"/>
+      <stop offset="0.55" stop-color="#3c2b15"/>
+      <stop offset="0.85" stop-color="#271b0c"/>
+      <stop offset="1"   stop-color="#191208"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="50%" cy="45%" r="65%">
+      <stop offset="0"   stop-color="#fffbe0"/>
+      <stop offset="0.35" stop-color="#ffe9a0"/>
+      <stop offset="0.7"  stop-color="#f2b23a"/>
+      <stop offset="1"   stop-color="#b06e10"/>
+    </radialGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0"   stop-color="#f4d98e"/>
+      <stop offset="0.5" stop-color="#c99a4c"/>
+      <stop offset="1"   stop-color="#8a6326"/>
+    </linearGradient>
+    <linearGradient id="brassDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0"   stop-color="#b8893f"/>
+      <stop offset="1"   stop-color="#6e4c1e"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="800" height="800" fill="#140d05"/>
+
+  <!-- Brass plate -->
+  <g id="plate">
+    <circle cx="400" cy="400" r="386" fill="url(#plate)" stroke="#1c1206" stroke-width="6"/>
+    <circle cx="400" cy="400" r="372" fill="none" stroke="#7a5a2c" stroke-width="1.5" opacity="0.55"/>
+    <circle cx="400" cy="400" r="366" fill="none" stroke="#2a1c0a" stroke-width="1"   opacity="0.8"/>
+    <g id="ticks"></g>
+    <g id="screws"></g>
+  </g>
+
+  <!-- Gear train (built by the script) -->
+  <g id="train">
+    <g id="drive"></g>
+    <g id="planets"></g>
+  </g>
+
+  <!-- Sun -->
+  <g id="sunGroup">
+    <circle cx="400" cy="400" r="16" fill="#ffcf60" opacity="0.55" filter="url(#glow)"/>
+    <circle cx="400" cy="400" r="10.5" fill="url(#sun)" stroke="#8a5a10" stroke-width="0.8"/>
+    <circle cx="400" cy="400" r="3" fill="#fffbe8" opacity="0.9"/>
+  </g>
+
+  <!-- Labels -->
+  <g id="labels" font-family="Georgia, 'Times New Roman', serif" font-size="13"
+     fill="#e8c878" text-anchor="middle" letter-spacing="1.5" opacity="0.9">
+    <text x="400" y="52"  id="title">THE CLOCKWORK ORRERY</text>
+    <text x="400" y="74"  font-size="10" fill="#b08848" letter-spacing="2.5">SIX PLANETS · REAL RELATIVE SPEEDS · MESHING GEAR TRAIN</text>
+    <text x="400" y="772" font-size="10" fill="#b08848" letter-spacing="2">1 YEAR ON THE DIAL ≈ 63 s · ROTATION PERIODS ARE TO SCALE</text>
+  </g>
+
+  <script><![CDATA[
+(function () {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+  const CX = 400, CY = 400;
+  const rad = d => d * Math.PI / 180;
+  const el = (tag, attrs) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  };
+  const f = n => +n.toFixed(2);
+
+  /* ------------------------------------------------ geometry
+     Module m = 0.2 (pitch radius = N * m).
+     Drive gear: 60 teeth. Each planet gear's tooth count is chosen so
+     N_planet / N_drive ≈ (Earth year / planet year):
+       Mercury 249/60 = 4.150  (4.1514)
+       Venus   97/60  = 1.617  (1.6219)
+       Earth   60/60  = 1.000
+       Mars    32/60  = 0.533  (0.5311)
+       Jupiter  5/60  = 0.083  (0.0843)
+       Saturn   3/60  = 0.050  (0.0493)
+     The drive gear makes one turn per "Earth year" (62.83 s).
+---------------------------------------------------------- */
+  const M = 0.2;
+  const N_DRIVE = 60;
+  const R_DRIVE = N_DRIVE * M;            // 12
+  const OMEGA_DRIVE = 2 * Math.PI / 62.83; // rad per second
+
+  const PLANETS = [
+    { name: "Mercury", N: 249, orbit: 78,  size: 3.6, color: "#a8917c", rot: 2 * Math.PI / (58.65  * 62.83) },
+    { name: "Venus",   N: 97,  orbit: 96,  size: 5.0, color: "#e9c46a", rot: -2 * Math.PI / (243.02 * 62.83) }, // retrograde
+    { name: "Earth",   N: 60,  orbit: 116, size: 5.2, color: "#4f8fd6", rot: 2 * Math.PI / (1.0 * 62.83) },
+    { name: "Mars",    N: 32,  orbit: 138, size: 4.2, color: "#c86a3d", rot: 2 * Math.PI / (1.026 * 62.83) },
+    { name: "Jupiter", N: 5,   orbit: 176, size: 8.5, color: "#d3a35f", rot: 2 * Math.PI / (0.413 * 62.83) },
+    { name: "Saturn",  N: 3,   orbit: 212, size: 7.5, color: "#e6c98a", rot: 2 * Math.PI / (0.444 * 62.83) }
+  ];
+
+  /* ------------------------------------------------ gear path
+     Teeth are drawn between the pitch radius r and the
+     pitch ± (pitch/4) band, so meshing gears interlock
+     visually.
+---------------------------------------------------------- */
+  function gearPath(N, r, depth, widthFrac) {
+    const pitch = 2 * Math.PI * r / N;
+    const d = pitch * 0.25;                 // half-depth of tooth band
+    const w = pitch * widthFrac;            // angular width of a tooth
+    let p = "";
+    for (let i = 0; i < N; i++) {
+      const a = i * pitch;
+      const a1 = a + (pitch - w) / 2;       // tooth start
+      const a2 = a1 + w;                  // tooth end
+      p += `M${f((r - d) * Math.cos(a))} ${f((r - d) * Math.sin(a))} `;
+      p += `L${f((r + d) * Math.cos(a1))} ${f((r + d) * Math.sin(a1))} `;
+      p += `L${f((r + d) * Math.cos(a2))} ${f((r + d) * Math.sin(a2))} `;
+      p += `L${f((r - d) * Math.cos(a + pitch - (pitch - w) / 2))} ${f((r - d) * Math.sin(a + pitch - (pitch - w) / 2))} `;
+    }
+    p += "Z";
+    return p;
+  }
+
+  function makeGear(parent, N, r, depth, widthFrac, fill, stroke, hubR) {
+    const g = el("g", {});
+    parent.appendChild(g);
+    g.appendChild(el("path", { d: gearPath(N, r, depth, widthFrac), fill, stroke, "stroke-width": "0.5", "stroke-linejoin": "miter" }));
+    if (hubR > 0) {
+      g.appendChild(el("circle", { r: f(hubR), fill: "none", stroke, "stroke-width": "0.5", opacity: "0.6" }));
+    }
+    return g;
+  }
+
+  /* ------------------------------------------------ plate details */
+  const ticks = document.getElementById("ticks");
+  for (let i = 0; i < 120; i++) {
+    const a = i * 3;
+    const major = i % 30 === 0;
+    const r1 = major ? 352 : 360;
+    const r2 = 366;
+    ticks.appendChild(el("line", {
+      x1: f(CX + r1 * Math.cos(rad(a))), y1: f(CY + r1 * Math.sin(rad(a))),
+      x2: f(CX + r2 * Math.cos(rad(a))), y2: f(CY + r2 * Math.sin(rad(a))),
+      stroke: major ? "#c99a4c" : "#7a5a2c", "stroke-width": major ? "1.2" : "0.6", opacity: "0.5"
+    }));
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = rad(30 * i + 15);
+    const x = CX + 366 * Math.cos(a), y = CY + 366 * Math.sin(a);
+    const screws = document.getElementById("screws");
+    screws.appendChild(el("circle", { cx: f(x), cy: f(y), r: "4", fill: "url(#brassDark)", stroke: "#3a2810", "stroke-width": "0.6" }));
+    screws.appendChild(el("line", { x1: f(x - 2.6), y1: f(y), x2: f(x + 2.6), y2: f(y), stroke: "#3a2810", "stroke-width": "0.8" }));
+  }
+
+  /* ------------------------------------------------ drive gear */
+  const driveGroup = document.getElementById("drive");
+  const driveGear = makeGear(driveGroup, N_DRIVE, R_DRIVE, 0.035, 0.55, "url(#brassDark)", "#4a3216", 4);
+
+  /* ------------------------------------------------ planets */
+  const planetsGroup = document.getElementById("planets");
+  const bodies = [];
+
+  PLANETS.forEach(p => {
+    const rP = p.N * M;                       // planet gear pitch radius
+    const rC = R_DRIVE + rP;                 // gear centre orbits at r_d + r_p
+    const armLen = p.orbit - rC;             // arm extends from gear centre to the planet
+    const depth = Math.max(rP * 0.035, 0.22);
+    const widthFrac = Math.min(0.55, Math.max(0.35, 12 / p.N));
+    const gearW = Math.max(rP * 0.16, 0.8);
+
+    const arm = el("g", {});
+    planetsGroup.appendChild(arm);
+
+    // gear (spins with the arm; teeth mesh with the drive gear)
+    const gear = makeGear(arm, p.N, rP, depth, widthFrac, "url(#brass)", "#4a3216", Math.max(rP * 0.55, 0.6));
+    gear.appendChild(el("circle", { r: f(Math.max(rP * 0.3, 0.45)), fill: "#6e4c1e", stroke: "#4a3216", "stroke-width": "0.4" }));
+
+    // brass arm
+    arm.appendChild(el("rect", {
+      x: f(rC), y: f(-armLen / 2), width: f(armLen), height: f(Math.max(2.6, p.size * 0.42)),
+      rx: "1.3", fill: "url(#brass)", stroke: "#4a3216", "stroke-width": "0.5"
+    }));
+    arm.appendChild(el("circle", { cx: f(rC), cy: "0", r: f(gearW / 2), fill: "url(#brassDark)", stroke: "#4a3216", "stroke-width": "0.4" }));
+
+    // planet + day/night shadow
+    const body = el("g", {});
+    arm.appendChild(body);
+    body.appendChild(el("circle", { cx: f(p.orbit), cy: "0", r: f(p.size), fill: p.color, stroke: "#1a1208", "stroke-width": "0.6" }));
+    const shadow = el("path", { fill: "#0c0a14", opacity: "0.78" });
+    body.appendChild(shadow);
+    body.appendChild(el("circle", { cx: f(p.orbit), cy: "0", r: f(p.size), fill: "none", stroke: "#fff8e0", "stroke-width": "0.3", opacity: "0.35" }));
+
+    bodies.push({ arm, body, shadow, p, rot: p.rot });
+  });
+
+  /* ------------------------------------------------ animation */
+  let t = 0;
+  let last = null;
+  const D2R = 180 / Math.PI;
+
+  function frame(now) {
+    if (last === null) last = now;
+    t += (now - last) / 1000;
+    last = now;
+
+    const driveAngle = OMEGA_DRIVE * t * D2R;
+    driveGroup.setAttribute("transform", `rotate(${driveAngle})`);
+
+    for (const b of bodies) {
+      const a = OMEGA_DRIVE * b.p.N / N_DRIVE * t * D2R; // arm angle = (N_p/N_d) * drive angle
+      b.arm.setAttribute("transform", `rotate(${a})`);
+
+      // day/night shadow: a semicircle that rotates with the planet's own spin
+      const s = b.rot * t * D2R;
+      const r = b.p.size;
+      const x1 = b.p.orbit + r * Math.cos(rad(s + 90));
+      const y1 = r * Math.sin(rad(s + 90));
+      const x2 = b.p.orbit + r * Math.cos(rad(s - 90));
+      const y2 = r * Math.sin(rad(s - 90));
+      b.shadow.setAttribute("d", `M ${f(x1)} ${f(y1)} A ${f(r)} ${f(r)} 0 0 1 ${f(x2)} ${f(y2)} Z`);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+]]></script>
+</svg>

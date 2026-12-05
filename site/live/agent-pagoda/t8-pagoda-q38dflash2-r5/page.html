@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda Garden</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #b9d4ea; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+/* ---------- deterministic random ---------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const rand = mulberry32(20260420);
+const rr = (a,b)=>a+(b-a)*rand();
+const pick = arr => arr[Math.floor(rand()*arr.length)];
+
+/* ---------- cube collection ---------- */
+const cubes = [];
+function cube(x,y,z,sx,sy,sz,color){
+  cubes.push({x,y,z,sx,sy,sz,color: color instanceof THREE.Color ? color : new THREE.Color(color)});
+}
+function jitter(hex, amt){
+  const c = new THREE.Color(hex);
+  const hsl = {h:0,s:0,l:0};
+  c.getHSL(hsl);
+  c.setHSL(hsl.h, hsl.s, THREE.MathUtils.clamp(hsl.l + rr(-amt,amt), 0, 1));
+  return c;
+}
+function offs(n){ const a=[]; const h=(n-1)/2; for(let i=-h;i<=h;i++) a.push(i); return a; }
+
+const C = {
+  grass: 0x7cab5f, grass2: 0x71a054,
+  stone: 0x9b9b9f, stone2: 0x8d8d93,
+  path: 0xb3ab9b,
+  wood: 0x9a6a3e, woodDark: 0x5f4126,
+  roof: 0x332a24, roof2: 0x40352c,
+  gold: 0xd9a441,
+  red: 0xc22f2f,
+  dark: 0x2b2b33,
+  trunk: 0x6b4a32,
+  water: 0x5b8fc9,
+  pink: [0xf6c9da, 0xf3b3cb, 0xef9cbe, 0xf9d9e5],
+};
+
+/* ---------- ground (32 x 32, top at y=0) ---------- */
+const inPlatform = (x,z)=> x>=-7 && x<=7 && z>=-7 && z<=7;
+const inPond     = (x,z)=> x>= 9 && x<=14 && z>= 9 && z<=13;
+const inRim      = (x,z)=> (x>=8 && x<=15 && z>=8 && z<=14) && !inPond(x,z)
+                           && ((x===8||x===15||z===8||z===14) &&
+                               (Math.min(Math.abs(x-9),Math.abs(x-14),Math.abs(z-9),Math.abs(z-13))===1 ||
+                                (x===8&&z===8)||(x===15&&z===8)||(x===8&&z===14)||(x===15&&z===14)));
+const inPath     = (x,z)=> x>=-1 && x<=1 && z>=8 && z<=12;
+
+for(let x=-16;x<16;x++) for(let z=-16;z<16;z++){
+  if(inPlatform(x,z) || inPond(x,z) || inRim(x,z)) continue;
+  if(inPath(x,z)) cube(x,-0.5,z,1,1,1,jitter(C.path,0.03));
+  else cube(x,-0.5,z,1,1,1,jitter(rand()<0.15?C.grass2:C.grass,0.02));
+}
+
+/* ---------- stone platform (two tiers) ---------- */
+for(let x=-7;x<=7;x++) for(let z=-7;z<=7;z++) cube(x,0.5,z,1,1,1,jitter(C.stone,0.03));
+for(let x=-5;x<=5;x++) for(let z=-5;z<=5;z++) cube(x,1.5,z,1,1,1,jitter(C.stone2,0.03));
+
+/* ---------- five-story pagoda (base at y=2) ---------- */
+const baseY = 2;
+for(let i=0;i<5;i++){
+  const w = 9 - i;                 // wall footprint
+  const y0 = baseY + 3*i;          // wall bottom
+  const ox = offs(w);
+  const center = w % 2 ? [0] : [-0.5, 0.5];
+  for(const x of ox) for(const z of ox){
+    for(const dy of [0.5, 1.5]){
+      const onFaceX = Math.abs(x) === Math.abs(ox[0]);
+      const onFaceZ = Math.abs(z) === Math.abs(ox[0]);
+      const isWindow = dy === 1.5 && (
+        (onFaceX && center.includes(z)) || (onFaceZ && center.includes(x)));
+      cube(x, y0+dy, z, 1,1,1, isWindow ? jitter(C.woodDark,0.02) : jitter(C.wood,0.04));
+    }
+  }
+  /* eave ring with upturned corners */
+  const eo = offs(w+4);
+  const yE = y0 + 2;
+  for(const x of eo) for(const z of eo){
+    const border = Math.abs(x)===Math.abs(eo[0]) || Math.abs(z)===Math.abs(eo[0]);
+    if(!border) continue;
+    const corner = Math.abs(x)===Math.abs(eo[0]) && Math.abs(z)===Math.abs(eo[0]);
+    cube(x, yE+0.5, z, 1,1,1, jitter(C.roof,0.03));
+    if(corner) cube(x, yE+1.5, z, 1,1,1, jitter(C.roof2,0.03));
+  }
+}
+
+/* ---------- spire (sōrin) ---------- */
+const spY = baseY + 15;            // 17
+for(let k=0;k<5;k++) cube(0, spY+0.5+k, 0, 1,1,1, jitter(0x5a4632,0.04));
+for(const ry of [spY+1, spY+3]){
+  for(const x of [-1,0,1]) for(const z of [-1,0,1])
+    if(Math.abs(x)===1 || Math.abs(z)===1) cube(x, ry+0.5, z, 1,1,1, jitter(C.gold,0.05));
+}
+cube(0, spY+5.5, 0, 1,1,1, jitter(C.gold,0.05));
+cube(0, spY+6.5, 0, 0.7,0.7,0.7, jitter(C.gold,0.05));
+
+/* ---------- cherry blossom trees ---------- */
+function tree(tx, tz){
+  const th = 4;
+  cube(tx, 0.5, tz, 1.3,1,1.3, jitter(C.trunk,0.05));
+  for(let y=1;y<th;y++) cube(tx, y+0.5, tz, 1,1,1, jitter(C.trunk,0.05));
+  cube(tx+1, th-0.5, tz, 1,1,1, jitter(C.trunk,0.05));
+  cube(tx-1, th-1.5, tz+1, 1,1,1, jitter(C.trunk,0.05));
+  const cy = th + 1.2;
+  const blobs = [ {dx:0,dz:0,r:2.4}, {dx:1.5,dz:0.9,r:1.6}, {dx:-1.4,dz:-0.8,r:1.7} ];
+  for(const b of blobs){
+    for(let dx=-2;dx<=2;dx++) for(let dy=-2;dy<=2;dy++) for(let dz=-2;dz<=2;dz++){
+      const px = tx+b.dx+dx, py = cy+dy*0.85, pz = tz+b.dz+dz;
+      const d = Math.sqrt(dx*dx + dy*dy*1.25 + dz*dz) / b.r;
+      if(d < 1 && rand() < 0.82 && py > 0.4){
+        const t = (py - (th-1)) / 5;
+        const col = new THREE.Color(pick(C.pink));
+        col.lerp(new THREE.Color(0xfbe3ee), Math.max(0, t)*0.5);
+        cube(px, py, pz, 1,1,1, col);
+      }
+    }
+  }
+}
+tree(-11, 9);
+tree(-13, -5);
+tree(12, -8);
+tree(-8, -11);
+tree(10, 5);
+
+/* ---------- pond (water + stone rim + lotus) ---------- */
+for(let x=9;x<=14;x++) for(let z=9;z<=13;z++) cube(x,-0.15,z,1,0.3,1,jitter(C.water,0.02));
+for(let x=8;x<=15;x++) for(let z=8;z<=14;z++)
+  if(inRim(x,z)) cube(x,0.12,z,1,0.25,1,jitter(C.stone2,0.03));
+cube(10.5, 0.03, 10.5, 0.7,0.06,0.7, 0x5d9e4f);
+cube(12.5, 0.03, 12.0, 0.6,0.06,0.6, 0x5d9e4f);
+cube(10.5, 0.12, 10.5, 0.25,0.15,0.25, 0xf2a0c0);
+
+/* ---------- red torii gate ---------- */
+const tz = 13;
+for(const px of [-4,4]){
+  cube(px, 0.5, tz, 1.6,1,1.6, jitter(C.stone2,0.03));
+  for(let y=1;y<6;y++) cube(px, y+0.5, tz, 1.2,1,1.2, jitter(C.red,0.03));
+}
+for(let x=-5;x<=5;x++)
+  if(Math.abs(x) < 3) cube(x, 4.5, tz, 1,1,1, jitter(C.red,0.03));
+cube(0, 5.5, tz, 1,1,1, jitter(C.red,0.03));
+for(let x=-6;x<=6;x++) cube(x, 6.5, tz, 1,1,1, jitter(C.dark,0.03));
+
+/* ---------- stone lanterns ---------- */
+function lantern(lx, lz){
+  cube(lx, 0.5, lz, 1,1,1, jitter(C.stone,0.03));
+  cube(lx, 1.5, lz, 0.5,1,0.5, jitter(C.stone2,0.03));
+  cube(lx, 2.4, lz, 0.8,0.8,0.8, 0xe8c87a);
+  cube(lx, 3.0, lz, 1.1,0.4,1.1, jitter(C.dark,0.03));
+}
+lantern(2.5, 9);
+lantern(-2.5, 11.5);
+
+/* ---------- build one instanced mesh ---------- */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xb9d4ea);
+scene.fog = new THREE.Fog(0xb9d4ea, 50, 120);
+
+const geo = new THREE.BoxGeometry(1,1,1);
+const mat = new THREE.MeshLambertMaterial({color: 0xffffff});
+const mesh = new THREE.InstancedMesh(geo, mat, cubes.length);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(),
+        v = new THREE.Vector3(), s = new THREE.Vector3();
+  cubes.forEach((c,i)=>{
+    v.set(c.x,c.y,c.z); s.set(c.sx,c.sy,c.sz);
+    m.compose(v,q,s);
+    mesh.setMatrixAt(i,m);
+    mesh.setColorAt(i,c.color);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor.needsUpdate = true;
+}
+mesh.castShadow = true;
+mesh.receiveShadow = true;
+scene.add(mesh);
+
+/* ---------- drifting petals ---------- */
+const P = 70;
+const petals = [];
+for(let i=0;i<P;i++) petals.push({
+  x: rr(-15,15), y: rr(0.5,17), z: rr(-15,15),
+  vy: rr(0.5,1.1), ph: rr(0,Math.PI*2), sw: rr(0.5,1.2),
+  rot: rr(0,Math.PI*2), vr: rr(-2,2)
+});
+const pGeo = new THREE.BoxGeometry(0.22,0.22,0.22);
+const pMat = new THREE.MeshLambertMaterial({color: 0xf5b8cf});
+const pMesh = new THREE.InstancedMesh(pGeo, pMat, P);
+pMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(pMesh);
+
+const pm = new THREE.Matrix4(), pq = new THREE.Quaternion(),
+      pv = new THREE.Vector3(), ps = new THREE.Vector3(1,1,1), pe = new THREE.Euler();
+
+/* ---------- renderer / lights / camera ---------- */
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdfeeff, 0x9a8f78, 0.85));
+const sun = new THREE.DirectionalLight(0xfff1dd, 1.7);
+sun.position.set(20, 30, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -26;
+sun.shadow.camera.right = 26;
+sun.shadow.camera.top = 26;
+sun.shadow.camera.bottom = -26;
+sun.shadow.camera.near = 5;
+sun.shadow.camera.far = 90;
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe0ff, 0.35);
+fill.position.set(-18, 14, -12);
+scene.add(fill);
+
+const cam = new THREE.PerspectiveCamera(55, 1280/657, 0.1, 300);
+function resize(){
+  const w = window.innerWidth, h = window.innerHeight;
+  cam.aspect = w/h;
+  cam.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- animation ---------- */
+const clock = new THREE.Clock();
+const t0 = performance.now();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = (performance.now() - t0) / 1000;
+
+  const a = t * 0.12 + 0.6;
+  cam.position.set(Math.cos(a)*34, 15, Math.sin(a)*34);
+  cam.lookAt(0, 8.5, 0);
+
+  for(let i=0;i<P;i++){
+    const p = petals[i];
+    p.y -= p.vy * dt;
+    p.x += Math.sin(t*p.sw + p.ph) * 0.6 * dt;
+    p.z += Math.cos(t*p.sw*0.8 + p.ph) * 0.6 * dt;
+    p.rot += p.vr * dt;
+    if(p.y < 0.15){ p.y = rr(12,18); p.x = rr(-15,15); p.z = rr(-15,15); }
+    pe.set(0, p.rot, p.rot*0.7);
+    pq.setFromEuler(pe);
+    pv.set(p.x, p.y, p.z);
+    pm.compose(pv, pq, ps);
+    pMesh.setMatrixAt(i, pm);
+  }
+  pMesh.instanceMatrix.needsUpdate = true;
+
+  renderer.render(scene, cam);
+}
+animate();
+window.__renderAt = function(tSec){
+  const a = tSec * 0.12 + 0.6;
+  cam.position.set(Math.cos(a)*34, 15, Math.sin(a)*34);
+  cam.lookAt(0, 8.5, 0);
+  renderer.render(scene, cam);
+};
+window.__t0 = t0;
+</script>
+</body>
+</html>

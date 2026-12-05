@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Voxel Japanese Pagoda Scene</title>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js';
+    import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/controls/OrbitControls.js';
+    import { RGBELoader } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/RGBELoader.js';
+    import { ParticleSystem } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/particles/ParticleSystem.js';
+    import { BufferGeometryUtils } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/utils/BufferGeometryUtils.js';
+
+    // Scene setup
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 10, 20);
+    
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // Controls
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI / 2;
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0x404040, 0.6);
+    scene.add(ambientLight);
+
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(5, 15, 5);
+    directionalLight.castShadow = true;
+    directionalLight.shadow.mapSize.width = 2048;
+    directionalLight.shadow.mapSize.height = 2048;
+    directionalLight.shadow.camera.near = 0.5;
+    directionalLight.shadow.camera.far = 50;
+    directionalLight.shadow.camera.left = -30;
+    directionalLight.shadow.camera.right = 30;
+    directionalLight.shadow.camera.top = 30;
+    directionalLight.shadow.camera.bottom = -30;
+    scene.add(directionalLight);
+
+    // Add a soft sun-like light for mood
+    const sunLight = new THREE.HemisphereLight(0xffffbb, 0x080820, 0.4);
+    scene.add(sunLight);
+
+    // Voxel-based pagoda construction
+    function createVoxelCube(x, y, z, size = 1, color = 0x808080) {
+      const geometry = new THREE.BoxGeometry(size, size, size);
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0.2 });
+      const cube = new THREE.Mesh(geometry, material);
+      cube.position.set(x, y, z);
+      cube.castShadow = true;
+      cube.receiveShadow = true;
+      return cube;
+    }
+
+    function createPagoda() {
+      const pagoda = new THREE.Group();
+      const baseHeight = 10;
+      const eaveOffset = 0.5;
+      const eaveHeight = 1.5;
+      const totalHeight = baseHeight + 10; // 5 stories + spire
+
+      // Define the structure of each story
+      const storyHeight = 2;
+      const storyWidth = 4;
+      const storyDepth = 4;
+
+      // Base platform
+      const platform = createVoxelCube(0, 0, 0, 4, 0x808080);
+      platform.position.y = 0;
+      pagoda.add(platform);
+
+      // Build each story from bottom to top
+      for (let story = 0; story < 5; story++) {
+        const height = story * storyHeight;
+        const y = height + 0.5;
+
+        // Main body of the story
+        const bodyWidth = storyWidth - (story * 0.5);
+        const bodyDepth = storyDepth - (story * 0.5);
+        
+        // Create a square base for the story
+        const base = createVoxelCube(0, y, 0, bodyWidth, 0x8B4513);
+        base.position.y = y;
+        pagoda.add(base);
+
+        // Add eaves (upturned)
+        const eaveY = y + eaveHeight;
+        const eaveWidth = bodyWidth + 1;
+        const eaveDepth = bodyDepth + 1;
+
+        // Create eave cubes
+        for (let dx = -eaveWidth / 2; dx <= eaveWidth / 2; dx += 1) {
+          for (let dz = -eaveDepth / 2; dz <= eaveDepth / 2; dz += 1) {
+            const eaveCube = createVoxelCube(dx, eaveY, dz, 1, 0x8B4513);
+            eaveCube.position.y = eaveY;
+            pagoda.add(eaveCube);
+          }
+        }
+
+        // Add decorative elements (small cubes)
+        for (let dx = -1; dx <= 1; dx += 2) {
+          for (let dz = -1; dz <= 1; dz += 2) {
+            const decor = createVoxelCube(dx, y + 0.5, dz, 0.5, 0x8B4513);
+            decor.position.y = y + 0.5;
+            pagoda.add(decor);
+          }
+        }
+      }
+
+      // Spire on top
+      const spireHeight = 3;
+      const spire = createVoxelCube(0, totalHeight - 0.5, 0, 1, 0x228B22);
+      spire.position.y = totalHeight - 0.5;
+      spire.castShadow = true;
+      pagoda.add(spire);
+
+      // Add a small pyramid on top of the spire
+      const pyramid = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const angle = (i * Math.PI / 2);
+        const x = Math.cos(angle) * 0.5;
+        const z = Math.sin(angle) * 0.5;
+        const cube = createVoxelCube(x, totalHeight, z, 0.5, 0x228B22);
+        cube.position.y = totalHeight;
+        pyramid.add(cube);
+      }
+      pyramid.position.y = totalHeight;
+      pagoda.add(pyramid);
+
+      return pagoda;
+    }
+
+    // Cherry blossom trees
+    function createCherryBlossomTree(x, z, height = 3) {
+      const tree = new THREE.Group();
+      
+      // Trunk
+      const trunk = createVoxelCube(x, height - 1, z, 0.5, 0x8B4513);
+      trunk.position.y = height - 1;
+      tree.add(trunk);
+
+      // Blossom clusters (floating petals)
+      for (let i = 0; i < 5; i++) {
+        const angle = (i * Math.PI * 2) / 5;
+        const x1 = x + Math.cos(angle) * 1.5;
+        const z1 = z + Math.sin(angle) * 1.5;
+        const petal = createVoxelCube(x1, height - 0.5, z1, 0.3, 0xFFB6C1);
+        petal.position.y = height - 0.5;
+        tree.add(petal);
+      }
+
+      return tree;
+    }
+
+    // Create pond
+    function createPond(x, z, size = 5) {
+      const pond = new THREE.Group();
+      const geometry = new THREE.BoxGeometry(size, 0.5, size);
+      const material = new THREE.MeshStandardMaterial({ color: 0x4169E1, roughness: 0.8 });
+      const floor = new THREE.Mesh(geometry, material);
+      floor.position.set(x, 0.25, z);
+      floor.receiveShadow = true;
+      pond.add(floor);
+
+      // Add water ripples (simple)
+      const water = new THREE.Mesh(
+        new THREE.BoxGeometry(size, 0.1, size),
+        new THREE.MeshStandardMaterial({ color: 0x006400, roughness: 0.9 })
+      );
+      water.position.set(x, 0.15, z);
+      water.receiveShadow = true;
+      pond.add(water);
+
+      return pond;
+    }
+
+    // Red torii gate
+    function createToriiGate(x, z) {
+      const gate = new THREE.Group();
+      
+      // Main gate frame
+      const frame = createVoxelCube(x, 0, z, 2, 0x8B0000);
+      frame.position.y = 0;
+      gate.add(frame);
+
+      // Top crossbar
+      const crossbar = createVoxelCube(x - 0.5, 1, z, 1, 0x8B0000);
+      crossbar.position.y = 1;
+      gate.add(crossbar);
+
+      // Small decorative cube on top
+      const topCube = createVoxelCube(x, 1.5, z, 0.5, 0xFF4500);
+      topCube.position.y = 1.5;
+      gate.add(topCube);
+
+      return gate;
+    }
+
+    // Petal drifting system
+    const petals = [];
+    const petalCount = 15;
+    
+    function createPetal(x, y, z, color = 0xFFB6C1) {
+      const petal = new THREE.Group();
+      const geometry = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+      const cube = new THREE.Mesh(geometry, material);
+      cube.position.set(x, y, z);
+      petal.add(cube);
+      
+      // Add a slight rotation
+      petal.rotation.x = Math.random() * Math.PI;
+      petal.rotation.y = Math.random() * Math.PI;
+      
+      return petal;
+    }
+
+    function spawnPetals() {
+      for (let i = 0; i < petalCount; i++) {
+        const x = (Math.random() - 0.5) * 10;
+        const y = 10;
+        const z = (Math.random() - 0.5) * 10;
+        const petal = createPetal(x, y, z, 0xFFB6C1);
+        petal.userData = { 
+          speed: 0.005 + Math.random() * 0.005,
+          x: x,
+          y: y,
+          z: z,
+          vx: (Math.random() - 0.5) * 0.01,
+          vy: -0.01,
+          vz: (Math.random() - 0.5) * 0.01
+        };
+        petals.push(petal);
+        scene.add(petal);
+      }
+    }
+
+    // Add all scene elements
+    const pagoda = createPagoda();
+    scene.add(pagoda);
+
+    // Add cherry blossom trees
+    const trees = [
+      createCherryBlossomTree(-8, -8),
+      createCherryBlossomTree(-4, -4),
+      createCherryBlossomTree(4, -8),
+      createCherryBlossomTree(8, 4),
+      createCherryBlossomTree(-4, 8),
+      createCherryBlossomTree(4, 8)
+    ];
+    trees.forEach(tree => scene.add(tree));
+
+    // Add pond
+    const pond = createPond(-5, -5);
+    scene.add(pond);
+
+    // Add torii gate
+    const torii = createToriiGate(0, -10);
+    scene.add(torii);
+
+    // Animation loop
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Rotate camera slowly
+      controls.update();
+
+      // Move petals down
+      petals.forEach(petal => {
+        const data = petal.userData;
+        data.y += data.vy;
+        data.x += data.vx;
+        data.z += data.vz;
+        
+        // Apply gravity and slow down
+        data.vy += 0.001;
+        data.vx *= 0.99;
+        data.vz *= 0.99;
+        
+        // Remove if below ground
+        if (data.y < -10) {
+          scene.remove(petal);
+          petals.splice(petals.indexOf(petal), 1);
+          if (petals.length < petalCount) {
+            spawnPetals();
+          }
+        }
+        
+        petal.position.set(data.x, data.y, data.z);
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    // Handle window resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Start animation
+    animate();
+  </script>
+</body>
+</html>

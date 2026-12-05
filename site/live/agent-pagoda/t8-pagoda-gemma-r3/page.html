@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Voxel Japanese Pagoda</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+            }
+        }
+    </script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        const scene = new THREE.Scene();
+        window.scene = scene;
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 20, 100);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(35, 35, 35);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.5;
+
+        // Lights
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        sunLight.position.set(20, 40, 20);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.left = -50;
+        sunLight.shadow.camera.right = 50;
+        sunLight.shadow.camera.top = 50;
+        sunLight.shadow.camera.bottom = -50;
+        scene.add(sunLight);
+
+        // Voxel Helper
+        function createVoxel(x, y, z, color, size = 1, parent = scene) {
+            const geometry = new THREE.BoxGeometry(size, size, size);
+            const material = new THREE.MeshStandardMaterial({ color: color });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            return mesh;
+        }
+
+        // --- SCENE OBJECTS ---
+
+        // 1. Base Platform
+        const platform = new THREE.Group();
+        scene.add(platform);
+        for(let x = -15; x <= 15; x++) {
+            for(let z = -15; z <= 15; z++) {
+                const isStone = Math.random() > 0.1;
+                createVoxel(x, -0.5, z, isStone ? 0x777777 : 0x666666, 1, platform);
+            }
+        }
+
+        // 2. Pond
+        const pondGroup = new THREE.Group();
+        scene.add(pondGroup);
+        for(let x = 7; x <= 13; x++) {
+            for(let z = 7; z <= 13; z++) {
+                createVoxel(x, -0.6, z, 0x33aaff, 1, pondGroup);
+            }
+        }
+
+        // 3. Torii Gate
+        const torii = new THREE.Group();
+        scene.add(torii);
+        const r = 0xcc0000;
+        const tx = -8, tz = -8;
+        // Pillars
+        for(let y = 0; y <= 4; y++) {
+            createVoxel(tx-2, y, tz, r, 1, torii);
+            createVoxel(tx+2, y, tz, r, 1, torii);
+        }
+        // Beams
+        for(let x = tx-3; x <= tx+3; x++) {
+            createVoxel(x, 4, tz, r, 1, torii);
+            createVoxel(x, 4.5, tz, r, 1, torii);
+        }
+        for(let x = tx-3; x <= tx+3; x++) {
+            createVoxel(x, 5, tz, r, 1, torii);
+        }
+
+        // 4. Cherry Blossom Trees
+        function createTree(x, z) {
+            const treeGroup = new THREE.Group();
+            scene.add(treeGroup);
+            // Trunk
+            for(let y = 0; y < 3; y++) createVoxel(x, y, z, 0x4b2d1f, 1, treeGroup);
+            // Leaves (cluster)
+            const pink = 0xffb7c5;
+            for(let ox = -1; ox <= 1; ox++) {
+                for(let oz = -1; oz <= 1; oz++) {
+                    for(let oy = 1; oy <= 3; oy++) {
+                        createVoxel(x+ox, oy+1, z+oz, pink, 1, treeGroup);
+                    }
+                }
+            }
+            createVoxel(x, 4, z, pink, 1, treeGroup);
+        }
+        createTree(-10, -5);
+        createTree(-12, 5);
+        createTree(-5, -10);
+
+        // 5. Pagoda
+        const pagodaGroup = new THREE.Group();
+        scene.add(pagodaGroup);
+
+        function buildPagoda() {
+            const wallCol = 0x8B4513;
+            const roofCol = 0x333333;
+            const spireCol = 0xFFD700;
+            
+            for(let floor = 0; floor < 5; floor++) {
+                const yBase = floor * 4;
+                const w = 4 - floor * 0.5;
+                
+                // Walls
+                for(let y = 0; y < 4; y++) {
+                    for(let x = -w/2; x <= w/2; x++) {
+                        for(let z = -w/2; z <= w/2; z++) {
+                            if(Math.abs(x) >= w/2 || Math.abs(z) >= w/2 || y === 0) {
+                                createVoxel(x, yBase + y, z, wallCol, 1, pagodaGroup);
+                            }
+                        }
+                    }
+                }
+
+                // Eaves (upturned)
+                const eaveW = w + 1.5;
+                const eaveY = yBase + 4;
+                for(let ry = 0; ry < 1; ry++) {
+                    for(let rx = -eaveW/2; rx <= eaveW/2; rx++) {
+                        for(let rz = -eaveW/2; rz <= eaveW/2; rz++) {
+                            // Basic rectangular, but let's make it feel like eaves
+                            // Using a simple check to make corners slightly wider or something
+                            // but let's just stick to a wide block for voxel feel.
+                            createVoxel(rx, eaveY + ry, rz, roofCol, 1, pagodaGroup);
+                        }
+                    }
+                }
+            }
+            // Spire
+            for(let y = 20; y < 24; y++) {
+                createVoxel(0, y, 0, spireCol, 0.5, pagodaGroup);
+            }
+        }
+        buildPagoda();
+
+        // 6. Petals
+        const petalCount = 60;
+        const petalGeom = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+        const petalMat = new THREE.MeshBasicMaterial({ color: 0xffb7c5 });
+        const petalMeshes = [];
+
+        for(let i = 0; i < petalCount; i++) {
+            const mesh = new THREE.Mesh(petalGeom, petalMat);
+            scene.add(mesh);
+            const reset = () => {
+                mesh.position.set((Math.random()-0.5)*40, Math.random()*20, (Math.random()-0.5)*40);
+                mesh.userData.v = new THREE.Vector3((Math.random()-0.5)*0.02, -0.05 - Math.random()*0.05, (Math.random()-0.5)*0.02);
+            };
+            reset();
+            petalMeshes.push(mesh);
+        }
+
+        // Animation Loop
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            petalMeshes.forEach(m => {
+                m.position.add(m.userData.v);
+                if(m.position.y < 0) {
+                    m.position.y = 20;
+                }
+            });
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
