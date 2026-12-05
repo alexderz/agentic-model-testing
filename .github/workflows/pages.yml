@@ -1,12 +1,12 @@
-# Publishes the site/ directory to GitHub Pages, minus its build tools.
-# Runs both Schema v2 validation (validate_v2.mjs) and site security/renderer checks (check_site.mjs).
+# Publishes only the runtime site/ payload to GitHub Pages.
+# Runs Schema v2 validation, site security/renderer checks, and both Python regression guards.
 name: pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "schema/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "schema/**", "data-src/**", ".github/workflows/pages.yml"]
   pull_request:
-    paths: ["site/**", "schema/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "schema/**", "data-src/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,10 +18,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Validate Schema v2 data & privacy hygiene
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Schema v2 data & privacy hygiene (incl. shipped app)
         run: node site/tools/validate_v2.mjs
       - name: Check site security, CSP, allow-lists, and renderers
         run: node site/tools/check_site.mjs
+      - name: Unit-test canon sync rules
+        run: python3 site/tools/test_sync_canon.py
+      - name: Check v1 case coverage is preserved in v2
+        run: python3 site/tools/check_v1_superset.py
   deploy:
     if: github.event_name != 'pull_request'
     needs: check
@@ -38,11 +45,16 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Stage the site without its tools
+      - name: Stage only the published site payload
         run: |
-          mkdir _site
-          cp -a site/. _site/
-          rm -rf _site/tools
+          mkdir -p _site/data
+          cp -a site/index.html site/.nojekyll _site/
+          cp -a site/assets site/frames site/live _site/
+          cp -a site/data/v2 _site/data/
+          test ! -e _site/tools
+          test ! -e _site/data/curation.json
+          echo "Deploy directory top level:"
+          find _site -mindepth 1 -maxdepth 1 -printf '%f\n' | sort
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

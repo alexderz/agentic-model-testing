@@ -1,9 +1,9 @@
 // Model Detail Drawer (#model/<id>): right-docked 580px sheet (100dvh on <640px).
-// Shows full specs, 3 strictly separated speed lanes (Agent-Run, One-Shot, Short-Benchmark),
+// Shows full specs, 4 strictly separated speed lanes (Agent-Run, One-Shot, Two-Turn, Short-Benchmark),
 // dynamic per-suite scorecard, clickable visual showcases, full run history, and engine probes.
 
 import {
-  el, clear, repoLink, familyChip, verdictChip, rateChip, kindChip,
+  el, clear, runFlagChips, repoLink, familyChip, verdictChip, rateChip, kindChip,
   fmt, fmtTokS, fmtTtft, fmtCtx, fmtDuration, firstSentence, shortLabel, decodeFigure,
 } from './dom.js';
 import { openViewer } from './viewer.js';
@@ -66,7 +66,7 @@ export async function openDrawer(modelId, store, { returnTo = null, onClose = nu
       m.hosted ? kindChip('Hosted', 'cat-oneshot') : null),
     el('h2', { id: 'drawer-title', style: { fontSize: '1.2rem', lineHeight: '1.25' } }, m.short_label || m.label || m.id),
     el('p', { class: 'muted', style: { fontSize: '0.8rem', marginTop: '3px' } }, m.label !== m.short_label ? m.label : m.id),
-    m.doc_url ? el('div', { style: { marginTop: '6px', fontSize: '0.8rem' } }, repoLink(m.doc_url, 'View GitHub model card ↗')) : null,
+    ...(m.doc_url ? [el('div', { style: { marginTop: '6px', fontSize: '0.8rem' } }, repoLink(m.doc_url, 'View GitHub model card ↗'))] : []),
   );
 
   body.appendChild(el('p', { class: 'kicker' }, 'Loading runs, showcases, and engine probes…'));
@@ -89,14 +89,12 @@ function renderDrawerBody(body, m, store, onSelectModel) {
       el('p', { style: { fontSize: '0.86rem' } }, m.note)));
   }
 
-  // 2. Three strictly separated speed cards (tok/s + TTFT)
+  // 2. Four strictly separated speed cards (tok/s + TTFT)
   const sp = m.speeds || {};
   const laneCard = (rateKind, slot) => el('div', { class: 'speed-lane-card' },
     rateChip(rateKind),
     el('div', { class: 'big' }, slot && slot.tok_s_median != null ? fmtTokS(slot.tok_s_median) : '—'),
     el('div', { class: 'sub' }, `TTFT ${fmtTtft(slot && slot.ttft_s_median)}`),
-    slot && slot.decode_tok_s != null && Number.isFinite(Number(slot.decode_tok_s))
-      ? el('div', { class: 'sub' }, `decode ${fmt(slot.decode_tok_s, 1)} tok/s`) : null,
     slot && slot.ttft_p90_s != null ? el('div', { class: 'sub' }, `p90 ${fmtTtft(slot.ttft_p90_s)}`) : null,
     slot && slot.samples ? el('div', { class: 'sub' }, `${slot.samples} ${slot.samples === 1 ? 'sample' : 'samples'}`) : el('div', { class: 'sub' }, 'Not recorded'));
 
@@ -105,6 +103,7 @@ function renderDrawerBody(body, m, store, onSelectModel) {
     el('div', { class: 'speed-lanes-mini' },
       laneCard('agent-run', sp.agent_run),
       laneCard('one-shot', sp.one_shot),
+      laneCard('two-turn', sp.two_turn),
       laneCard('short-benchmark', sp.short_benchmark))));
 
   // 3. Hardware & Serving Specs
@@ -198,7 +197,8 @@ function renderDrawerBody(body, m, store, onSelectModel) {
             r.sub_suite ? kindChip(r.sub_suite) : null,
             verdictChip(r.status),
             r.score && r.score.display ? el('span', { class: 'mono' }, r.score.display) : null,
-            r.tier === 'sweep' ? kindChip('sweep') : null),
+            r.tier === 'sweep' ? kindChip('sweep') : null,
+            ...runFlagChips(r)),
           el('span', { class: 'mono muted', style: { fontSize: '0.72rem' } }, r.finished_at || '')),
         el('div', { class: 'mono muted', style: { fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' } },
           rateChip(spR.rate_kind || 'agent-run'),

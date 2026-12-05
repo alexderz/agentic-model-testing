@@ -1,8 +1,9 @@
-// Three-Lane Speed & Engines Center (#speed).
+// Four-Lane Speed & Engines Center (#speed).
 // Strictly separates:
 //   Lane 1: Agent-Run throughput (whole-run multi-turn, with TTFT)
 //   Lane 2: One-Shot creative throughput (single reply, with TTFT)
-//   Lane 3: Short-Benchmark & Engine A/B probes (decode, prefill, TTFT, VRAM + failed-load probes)
+//   Lane 3: Two-Turn draft + edit throughput (Test 9, with TTFT)
+//   Lane 4: Short-Benchmark & Engine A/B probes (decode, prefill, TTFT, VRAM + failed-load probes)
 // Plus full interactive rendering of benchmarks.json: engines[], tuning[] rules, and quality_checks[].
 
 import {
@@ -25,11 +26,12 @@ export async function renderSpeedView(mount, store, route, { onSelectModel }) {
       el('div', {},
         el('p', { class: 'kicker' }, 'Throughput, Latency & Inference Engines'),
         el('h1', {}, 'Speed & Engines'),
-        el('p', { class: 'sub-copy' }, 'Every measurement reports both tok/s and TTFT (— when historically unrecorded). Agent-Run, One-Shot, and Short-Benchmark rates stay in separate lanes.'))),
+        el('p', { class: 'sub-copy' }, 'Every measurement reports both tok/s and TTFT (— when historically unrecorded). Agent-Run, One-Shot, Two-Turn, and Short-Benchmark rates stay in separate lanes.'))),
     el('div', { class: 'discipline-banner' },
-      el('strong', {}, 'Three-Lane Rate Discipline:'),
+      el('strong', {}, 'Four-Lane Rate Discipline:'),
       el('span', { class: 'lane-pair' }, rateChip('agent-run'), el('span', { class: 'muted' }, 'Multi-turn agent average')),
       el('span', { class: 'lane-pair' }, rateChip('one-shot'), el('span', { class: 'muted' }, 'Single-turn generation')),
+      el('span', { class: 'lane-pair' }, rateChip('two-turn'), el('span', { class: 'muted' }, 'Draft + edit (Test 9)')),
       el('span', { class: 'lane-pair' }, rateChip('short-benchmark'), el('span', { class: 'muted' }, 'Controlled engine probe'))));
 
   // ---------------- Lane 1: Agent-Run Speed Ladder ----------------
@@ -115,10 +117,35 @@ export async function renderSpeedView(mount, store, route, { onSelectModel }) {
       el('div', {},
         el('div', { style: { marginBottom: '6px' } }, rateChip('one-shot')),
         el('h2', {}, 'Lane 2 · One-Shot Creative Generation Speed'),
-        el('p', { class: 'sub-copy' }, 'Single-turn generation throughput across Tests 5, 6, and 9 (never mixed with agent-run rates).'))),
+        el('p', { class: 'sub-copy' }, 'Single-turn generation throughput across Tests 5 and 6 (never mixed with agent-run or two-turn rates).'))),
     osMount, osMore));
 
-  // ---------------- Lane 3: Short-Benchmark Engine A/B Probes ----------------
+  // ---------------- Lane 3: Two-Turn Draft + Edit Speed Ladder ----------------
+  const twoTurnRuns = runs
+    .filter((r) => r.speed && r.speed.rate_kind === 'two-turn' && Number.isFinite(r.speed.tok_s) && r.tier !== 'sweep')
+    .sort((a, b) => b.speed.tok_s - a.speed.tok_s);
+  const ttMount = el('div', { class: 'card' });
+  let ttLimit = 20;
+  const ttMore = el('button', { type: 'button', class: 'more-btn', hidden: true });
+  const renderTwoTurn = () => {
+    clear(ttMount);
+    ttMount.appendChild(speedLadder(twoTurnRuns, store, { rateKind: 'two-turn', limit: ttLimit, onSelectModel }));
+    const left = twoTurnRuns.length - ttLimit;
+    ttMore.hidden = left <= 0;
+    if (left > 0) ttMore.textContent = `Show more two-turn runs (${Math.min(25, left)} of ${left} remaining)`;
+  };
+  ttMore.addEventListener('click', () => { ttLimit += 25; renderTwoTurn(); });
+  renderTwoTurn();
+
+  container.appendChild(el('section', { class: 'section', id: 'two-turn' },
+    el('div', { class: 'section-head' },
+      el('div', {},
+        el('div', { style: { marginBottom: '6px' } }, rateChip('two-turn')),
+        el('h2', {}, 'Lane 3 · Two-Turn Draft + Edit Speed'),
+        el('p', { class: 'sub-copy' }, 'Draft-then-edit throughput on Test 9: each measured run covers a draft reply plus a revision, reported separately from one-shot generation and whole agent runs.'))),
+    ttMount, ttMore));
+
+  // ---------------- Lane 4: Short-Benchmark Engine A/B Probes ----------------
   const probes = benchmarks.probes || [];
   const okProbes = probes.filter((p) => p.status === 'ok' && Number.isFinite(p.decode_tok_s));
   const errProbes = probes.filter((p) => p.status !== 'ok' || p.error);
@@ -175,7 +202,7 @@ export async function renderSpeedView(mount, store, route, { onSelectModel }) {
     el('div', { class: 'section-head' },
       el('div', {},
         el('div', { style: { marginBottom: '6px' } }, rateChip('short-benchmark')),
-        el('h2', {}, 'Lane 3 · Engine A/B Short-Benchmark Probes'),
+        el('h2', {}, 'Lane 4 · Engine A/B Short-Benchmark Probes'),
         el('p', { class: 'sub-copy' }, 'Same weights across different inference engines and flags. Hover any dot for prefill, TTFT, and VRAM MiB.'))),
     abList, failedDetails));
 

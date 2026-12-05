@@ -4,7 +4,7 @@
 // explicit status labels, and tok/s + TTFT on every row.
 
 import {
-  el, clear, familyChip, verdictChip, rateChip, kindChip,
+  el, clear, familyChip, verdictChip, rateChip, kindChip, runFlagChips,
   fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, firstSentence, shortLabel, revealList, decodeFigure,
 } from '../dom.js';
 import { struggleBeeswarm, factPips, pairDumbbell, parallelBars } from '../charts.js';
@@ -400,7 +400,8 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
         el('td', { 'data-label': 'Status & Score' },
           el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' } },
             verdictChip(r.status),
-            r.score && r.score.display ? el('span', { class: 'mono', style: { fontSize: '0.78rem' } }, r.score.display) : null)),
+            r.score && r.score.display ? el('span', { class: 'mono', style: { fontSize: '0.78rem' } }, r.score.display) : null,
+            ...runFlagChips(r))),
         el('td', { 'data-label': extraColLabel }, renderExtraCell(r)),
         el('td', { 'data-label': 'Harness' },
           el('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '0.78rem' } },

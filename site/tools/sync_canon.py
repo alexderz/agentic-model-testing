@@ -8,8 +8,8 @@ Reads:
      - data-src/curated.json
      - data-src/deep.json
      - oneshots/*/grades.tsv + existing site/frames/ & site/live/
-  2. Curated deterministic overlay:
-     - site/data/curation.json
+  2. Curated deterministic overlay (a build input, not a deploy file):
+     - data-src/curation.json
   3. Read-only lab canon (when --lab-dir is available and --repo-only is not set):
      - Canonical grade TSVs via `git -C <lab_dir> show <canon-ref>:<path>`
      - Read-only structured telemetry (mm-driver.json, driver.json, meta.json, harness-identity.json)
@@ -58,6 +58,25 @@ def repo_data_file(name: str) -> str:
         if os.path.isfile(p):
             return p
     return os.path.join(SITE_DIR, "data", name)
+
+
+def curation_file() -> str:
+    """Resolve the curation overlay, which is a build input and must not ship.
+
+    Curating in site/data/ put the file on Pages (site/. is deployed wholesale), so it
+    lives in data-src/ now. Refuse to build when the old deployed copy is still around:
+    two copies drift, and the stale one would keep publishing.
+    """
+    deployed = os.path.join(SITE_DIR, "data", "curation.json")
+    if os.path.isfile(deployed):
+        raise SystemExit(
+            "ERROR: site/data/curation.json is a deployed build input. Move it to "
+            "data-src/curation.json and regenerate; the deploy root must stay data-only."
+        )
+    p = os.path.join(DATA_SRC_DIR, "curation.json")
+    if not os.path.isfile(p):
+        raise SystemExit("ERROR: data-src/curation.json is missing (it is required to build).")
+    return p
 REPO_URL = "https://github.com/alexderz/agentic-model-testing"
 REPO_BLOB = REPO_URL + "/blob/main/"
 SLUG_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
@@ -1494,6 +1513,78 @@ def parse_note_rates(note: str | None) -> dict[str, Any]:
     return out
 
 
+# A capped run (harness wall-clock cap hit) and an infra-aborted run (SIGKILL, sandbox
+# OOM) are not measurements of the model: their tokens/time ratio is a lower bound over a
+# truncated budget, so they never feed a speed median. Both stay in the ledger, labelled.
+_CAP_NOTE_RE = re.compile(
+    r"\bTIMEOUT\s+at\s+[\d,]+(?:\.\d+)?\s*s\b"
+    # The subject must be the run itself: "cargo test timed out after 600 s" is a test
+    # inside the agent's own work, not the harness ending the run.
+    r"|\b(?:run|ticket|case|agent|attempt|job|trial)\b[^.]{0,32}?\btimed[ _-]out\b[^.]{0,24}?\b(?:at|after)\s+[\d,]+(?:\.\d+)?\s*s\b"
+    r"|\bhit (?:the|its) [\d,]+(?:\.\d+)?\s*s cap\b"
+    r"|\bcap(?:ped)? (?:at|after) [\d,]+(?:\.\d+)?\s*s\b",
+    re.I,
+)
+_NO_CAP_RE = re.compile(r"\bno cap\b|\bnot capped\b|\buncapped\b|\bnot timed out\b|\bnever timed out\b", re.I)
+_HARNESS_FAIL_RE = re.compile(
+    r"harness failure"
+    r"|\bagent[ _]rc\s*137\b"
+    r"|\bagent exited\s*137\b"
+    r"|\bexit(?:ed)?\s*137\b"
+    r"|\bSIGKILL"
+    r"|\bsandbox OOM\b"
+    r"|\bdriver crash",
+    re.I,
+)
+
+
+def note_capped(note: str | None) -> bool:
+    """True when this row's own note says the harness hit its wall-clock cap."""
+    if not note:
+        return False
+    for m in _CAP_NOTE_RE.finditer(note):
+        window = note[max(0, m.start() - 24):min(len(note), m.end() + 24)]
+        if _NO_CAP_RE.search(window):
+            continue
+        return True
+    return False
+
+
+def note_harness_failure(note: str | None) -> bool:
+    """True when the note describes this row's own abort (SIGKILL / exit 137 / OOM)."""
+    return bool(note and _HARNESS_FAIL_RE.search(note))
+
+
+def annotate_run_validity(runs: list[dict[str, Any]]) -> dict[str, int]:
+    """Stamp timed_out / harness_failure on every run and strip non-result rates.
+
+    timed_out comes from canon where the table carries the column (Test 4), else from the
+    row's own note. harness_failure is only claimed for a row with nothing graded: a
+    successful re-run note that merely mentions an earlier SIGKILL must not be flagged.
+    Any row carrying either flag loses ``tok_s`` (a truncated budget has no publishable
+    whole-run rate) while keeping wall_s, tokens_out and decode_tok_s.
+    """
+    stats = {"timed_out": 0, "harness_failure": 0, "rates_cleared": 0}
+    for r in runs:
+        m = r.setdefault("metrics", {})
+        note = r.get("note") or ""
+        graded = r.get("score", {}).get("value") is not None
+        if not isinstance(m.get("timed_out"), bool):
+            m["timed_out"] = note_capped(note)
+        if not isinstance(m.get("harness_failure"), bool):
+            m["harness_failure"] = (not graded) and note_harness_failure(note)
+        if m["timed_out"]:
+            stats["timed_out"] += 1
+        if m["harness_failure"]:
+            stats["harness_failure"] += 1
+        sp = r["speed"]
+        if (m["timed_out"] or m["harness_failure"]) and sp.get("tok_s") is not None:
+            sp["tok_s"] = None
+            sp["rate_source"] = None
+            stats["rates_cleared"] += 1
+    return stats
+
+
 def t2_status(
     builds: bool,
     init_ok: bool,
@@ -1538,15 +1629,19 @@ def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation:
         sp["decode_tok_s"] = tel["tok_s"]
         sp["decode_source"] = tel.get("rate_source") or "telemetry"
     # tok_s is the canonical whole-run rate: canon value wins; a null is filled from
-    # tokens_out/wall_s, and only as a last resort from the decode probe.
-    if sp["tok_s"] is None:
+    # tokens_out/wall_s. It is never filled from the decode probe for an agent-run row —
+    # a proxied stream rate is not a whole-run rate, and publishing it as one inflates
+    # the number several-fold. It already travelled into decode_tok_s above.
+    if sp["tok_s"] is None and not (run.get("metrics", {}).get("timed_out") or run.get("metrics", {}).get("harness_failure")):
         whole = None
         if sp.get("tokens_out") and sp.get("wall_s") and sp["wall_s"] > 0:
             whole = sp["tokens_out"] / sp["wall_s"]
         if whole is not None:
             sp["tok_s"] = round(whole, 2)
             sp["rate_source"] = "wall-derived"
-        elif tel.get("tok_s") is not None:
+        elif sp.get("rate_kind") != "agent-run" and tel.get("tok_s") is not None:
+            # One-shot / two-turn / short-benchmark rows are by construction isolated
+            # measurements, so the engine decode rate is their canonical rate.
             sp["tok_s"] = tel["tok_s"]
             if tel.get("rate_source"):
                 sp["rate_source"] = tel["rate_source"]
@@ -1677,7 +1772,7 @@ def main() -> int:
         lab_dir = lab_path
 
     built_at = args.timestamp or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    curation_raw = read_json(os.path.join(SITE_DIR, "data", "curation.json"))
+    curation_raw = read_json(curation_file())
     cur = CurationEngine(curation_raw)
 
     dash = read_json(os.path.join(REPO_ROOT, "reports", "dashboard", "data.json"))
@@ -2215,20 +2310,32 @@ def main() -> int:
                 hf = nonneg_int(num_int(r.get("hidden_fail")))
                 t_max = (hp + hf) if (hp is not None and hf is not None and (hp + hf) > 0) else {"bugfix-targets": 4, "config-timeouts": 13, "feature-filter": 11}.get(ticket or "", 28)
                 passed = r.get("passed", "").lower() == "yes"
-                builds = r.get("builds", "").lower() == "yes"
-                # Status follows the canon verdict; a non-zero hidden_pass alone is not a
-                # partial pass and must not upgrade a canon "fail".
-                run["status"] = "pass" if passed else "fail"
+                builds_raw = r.get("builds", "").strip().lower()
+                builds = builds_raw == "yes"
+                # A row blanked to "-" everywhere (builds/hidden/tests all unknown) is an
+                # infra abort that was never graded; publishing it as a "fail" claims a
+                # capability result nobody measured. Canon carries `timed_out` here.
+                graded = builds_raw in ("yes", "no") or hp is not None or hf is not None
+                timed_out = r.get("timed_out", "").strip().lower() == "yes"
+                harness_failure = (not graded) and note_harness_failure(note_raw)
+                if not graded:
+                    run["status"] = "ungraded"
+                else:
+                    # Status follows the canon verdict; a non-zero hidden_pass alone is not a
+                    # partial pass and must not upgrade a canon "fail".
+                    run["status"] = "pass" if passed else "fail"
                 run["score"] = {
                     "value": hp, "max": t_max, "rubric": None,
-                    "display": f"{hp}/{t_max}" if hp is not None else run["status"],
+                    "display": f"{hp}/{t_max}" if hp is not None else "–",
                     "overridden": False, "override_reason": None,
                 }
                 dur = nonneg(num(r.get("duration_s")))
                 out_tok = nonneg_int(num_int(r.get("output_tokens")))
                 run["speed"]["wall_s"] = dur
                 run["speed"]["tokens_out"] = out_tok
-                if dur and dur > 0 and out_tok and out_tok > 0:
+                # Only a graded, non-capped run has a publishable whole-run rate: a cap hit
+                # or an abort truncates the budget, so tokens/duration is a lower bound.
+                if graded and not timed_out and not harness_failure and dur and dur > 0 and out_tok and out_tok > 0:
                     run["speed"]["tok_s"] = round(out_tok / dur, 2)
                     run["speed"]["rate_source"] = "wall-derived"
                 run["metrics"] = {
@@ -2243,10 +2350,12 @@ def main() -> int:
                     "tool_calls": nonneg_int(num_int(r.get("tool_calls"))),
                     "compactions": nonneg_int(num_int(r.get("compactions"))),
                     "builds": builds,
+                    "timed_out": timed_out,
+                    "harness_failure": harness_failure,
                 }
                 run["note"] = sanitize_text(note_raw)
                 nr = parse_note_rates(note_raw)
-                if nr.get("tok_s") is not None:
+                if nr.get("tok_s") is not None and graded and not timed_out and not harness_failure:
                     run["speed"]["tok_s"] = nr["tok_s"]
                     run["speed"]["rate_source"] = "harness"
                 if nr.get("decode_tok_s") is not None:
@@ -2547,6 +2656,7 @@ def main() -> int:
         final_runs.append(run)
 
     final_runs.sort(key=lambda r: (suite_order_map.get(r["suite_id"], 999), r["tier"] != "canon", r["id"]))
+    validity_stats = annotate_run_validity(final_runs)
     whole_run_fixed = enforce_whole_run_rates(final_runs)
 
     # ------------------------------------------------------------------
@@ -2952,6 +3062,15 @@ def main() -> int:
     for r in final_runs:
         mid = r["model_id"]
         sp = r["speed"]
+        # Fill catalog context from every row, including non-result ones.
+        if models_map[mid]["ctx"] is None and r["config"]["ctx"] is not None:
+            models_map[mid]["ctx"] = r["config"]["ctx"]
+        if models_map[mid]["kv"] is None and r["config"]["kv"] is not None:
+            models_map[mid]["kv"] = r["config"]["kv"]
+        # A capped or infra-aborted run stays in the ledger but never in a median: its
+        # tokens/time is a lower bound over a truncated budget, not a rate.
+        if r["metrics"].get("timed_out") or r["metrics"].get("harness_failure"):
+            continue
         if sp["tok_s"] is None and sp["ttft_s"] is None and sp["prefill_tok_s"] is None:
             continue
         bucket = rate_bucket[sp["rate_kind"]]
@@ -2962,11 +3081,6 @@ def main() -> int:
             "prefill_tok_s": sp["prefill_tok_s"],
             "ctx": r["config"]["ctx"],
         })
-        # Also fill model ctx/kv if missing
-        if models_map[mid]["ctx"] is None and r["config"]["ctx"] is not None:
-            models_map[mid]["ctx"] = r["config"]["ctx"]
-        if models_map[mid]["kv"] is None and r["config"]["kv"] is not None:
-            models_map[mid]["kv"] = r["config"]["kv"]
 
     for p in probes:
         mid = p["model_id"]
@@ -3179,6 +3293,7 @@ def main() -> int:
         "suites": suite_counts,
         "new_post_baseline_runs": len(new_post_baseline_cases),
         "whole_run_rates_reconciled": whole_run_fixed,
+        "capped_or_aborted": validity_stats,
         "media_sync": asset_stats,
         "warnings": len(asset_warnings),
     }

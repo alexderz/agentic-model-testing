@@ -246,8 +246,6 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
         return el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
           el('span', {}, `${fmt(slot.tok_s_median, 1)} tok/s`),
           el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(slot.ttft_s_median)}`),
-          slot.decode_tok_s != null && Number.isFinite(Number(slot.decode_tok_s))
-            ? el('span', { class: 'muted', style: { fontSize: '0.68rem' } }, `decode ${fmt(slot.decode_tok_s, 1)} tok/s`) : null,
           rateChip(kind));
       };
 

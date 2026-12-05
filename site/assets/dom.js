@@ -155,7 +155,7 @@ export function verdictChip(status, customLabel = null) {
 export const RATE_META = {
   'agent-run': { label: 'Agent-Run', cls: 'rate-agent' },
   'one-shot': { label: 'One-Shot', cls: 'rate-oneshot' },
-  'two-turn': { label: 'Two-Turn', cls: 'rate-oneshot' },
+  'two-turn': { label: 'Two-Turn', cls: 'rate-twoturn' },
   'short-benchmark': { label: 'Short Bench', cls: 'rate-bench' },
 };
 
@@ -166,6 +166,17 @@ export function rateChip(rateKind) {
 
 export function kindChip(text, cls = '') {
   return el('span', { class: `chip ${cls}`.trim() }, text);
+}
+
+// Honest labels for runs that did not finish on their own terms: a capped run keeps
+// its verdict but must say it was cut off, and a harness-aborted run must not read as
+// a model result. Both carry the text label, not just a colour.
+export function runFlagChips(run) {
+  const m = (run && run.metrics) || {};
+  const out = [];
+  if (m.timed_out) out.push(el('span', { class: 'chip cat-cap', title: 'Run hit its wall-clock cap; the rate is withheld' }, '◷ Capped'));
+  if (m.harness_failure) out.push(el('span', { class: 'chip cat-cap', title: 'Harness aborted the run; not a model verdict' }, '⚠ Harness aborted'));
+  return out;
 }
 
 // Formatting helpers

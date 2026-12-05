@@ -102,6 +102,9 @@ let viewGeneration = 0;
 
 async function mountPrimaryView(route) {
   const gen = ++viewGeneration;
+  // A prior malformed hash or render failure leaves #load-error visible; every successful
+  // mount starts clean and re-raises the banner only if this mount actually fails.
+  clearRenderErrorBanner();
   const app = $('app');
   if (cleanupView) {
     try { cleanupView(); } catch { /* ignore cleanup error */ }
@@ -129,6 +132,14 @@ async function mountPrimaryView(route) {
   } catch (err) {
     if (gen === viewGeneration) recordRenderError(route.view, err);
   }
+}
+
+function clearRenderErrorBanner() {
+  const banner = $('load-error');
+  if (!banner) return;
+  banner.hidden = true;
+  banner.textContent = '';
+  delete banner.dataset.renderError;
 }
 
 function recordRenderError(scope, err) {

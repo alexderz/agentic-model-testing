@@ -15,7 +15,7 @@ Schema version **`2.0.0`** defines the versioned static JSON data contract power
 | `labyrinth.schema.json` | `site/live/labyrinth/<case>/labyrinth.json` | Strict structural validator for `bakeoff-labyrinth/1` Test 7 showcase mazes (3×16×16 cell grid, opening letters, ordered checkpoint floors `[0, 2, 1, 2]`, and the 22-block wall palette). |
 | `benchmarks.schema.json` | `site/data/v2/benchmarks.json` | Short-benchmark speed probes (`probes[]`, migrated from `ab[]`), engine profiles (`engines[]`), tuning rules (`tuning[]`), and quality checks (`quality_checks[]`, migrated from `deep.json`). |
 | `editorial.schema.json` | `site/data/v2/editorial.json` | Curated synthesis: `picks` (`overall`, `daily_drivers`, `uncensored`, `best_per_test`, `families`), `findings[]`, and chronological `timeline[]`. |
-| `curation.schema.json` | `site/data/curation.json` | Small, human/agent-editable curation overlay controlling suite allow-listing, suite metadata, case renames, pilot/invalid exclusions, canon-vs-sweep tiers, standing score overrides, harness normalization, model metadata patches, and editorial picks. |
+| `curation.schema.json` | `data-src/curation.json` | Small, human/agent-editable curation overlay controlling suite allow-listing, suite metadata, case renames, pilot/invalid exclusions, canon-vs-sweep tiers, standing score overrides, harness normalization, model metadata patches, and editorial picks. |
 
 ---
 
@@ -29,6 +29,7 @@ Schema version **`2.0.0`** defines the versioned static JSON data contract power
    - `tok_s` is the canonical whole-run rate: the canon value when it reconciles with `tokens_out / wall_s`, else `tokens_out / wall_s`. A proxy or engine stream decode rate is kept separately as `decode_tok_s` (with `decode_source`) and never published as the whole-run rate.
    - Both `tok_s` and `ttft_s` (plus `ttft_p90_s` where measured across agent turns) are carried as first-class fields (`null` only when legacy historical rows did not log TTFT).
    - `models.json` aggregates `speeds` into four separate slots (`agent_run`, `one_shot`, `two_turn`, `short_benchmark`) so short-benchmark numbers can never silently bleed into agent-run rankings.
+   - **Capped and infra-aborted runs never become speed samples.** Every run carries `metrics.timed_out` (the harness wall-clock cap ended it: Test 4 canon `timed_out`, or a note stating the cap) and `metrics.harness_failure` (SIGKILL / exit 137 / sandbox OOM on a row that was never graded). A flagged run keeps its ledger row, `wall_s` and `tokens_out` — so the table and showcase still show it, labelled — but publishes `tok_s: null`, keeps `decode_tok_s` when known, and is excluded from every `models.json` speed median. A truncated budget has no publishable whole-run rate.
 3. **Preserved harness identity:**
    - Every run carries `harness: { family, version, entry_mode, raw }`, distinguishing `OpenCode`, `Oh My Pi`, `Pi`, `T3 Code`, `Direct HTTP`, `SoloDLC`, and `One-shot Runner`. New agent tests enter through T3 Code (OpenCode underneath) and retain both their entry mode and underlying harness version.
 4. **Canon vs. Sweep separation:**
@@ -45,12 +46,12 @@ Schema version **`2.0.0`** defines the versioned static JSON data contract power
 ## 3. Adding a New Suite, Test, or Model Without Touching UI Code
 
 ### Adding a new model or serving setup
-1. Add or update the model's metadata in `site/data/curation.json` under `model_overrides.<model_id>` (with `family`, `label`, `base`, `arch`, `engine`, `quant`, `ctx`, `kv`, `kind`, `uncensored`, `vision`, and optional `doc_url`).
+1. Add or update the model's metadata in `data-src/curation.json` under `model_overrides.<model_id>` (with `family`, `label`, `base`, `arch`, `engine`, `quant`, `ctx`, `kv`, `kind`, `uncensored`, `vision`, and optional `doc_url`).
 2. Re-run the v2 builder. The model automatically joins `models.json`, receives a stable jewel-tone color from its `family` without shifting existing family colors, and resolves cleanly across every chart, filter, and showcase card.
 
 ### Adding a new test suite (e.g., `t13`)
-1. Append the suite ID to `suite_allowlist` in `site/data/curation.json`.
-2. Add a suite entry to `suites[]` in `site/data/curation.json` with:
+1. Append the suite ID to `suite_allowlist` in `data-src/curation.json`.
+2. Add a suite entry to `suites[]` in `data-src/curation.json` with:
    - `id`, `number`, `name`, `kind`, `rate_kind_default`, `what`, `graded`, `score_scale`, and `order`;
    - `display_kind`: pick an existing renderer archetype (`agent-table`, `mcp-audit`, `ticket-matrix`, `visual-gallery`, `labyrinth`, `story-rubric`, `workflow-pagoda`, `multistream-scaling`, `rubric-table`, or `generic-table`).
 3. Emit its runs into `runs.json` with `suite_id: "<id>"` and suite-specific fields inside `metrics{}`.
@@ -70,7 +71,7 @@ Under the v1 pipeline (`bakeoff-site/1`):
 Under the v2 canon-to-JSON pipeline:
 1. **Immutable historical baseline (zero data loss):** The builder first loads the frozen historical layers (`reports/dashboard/data.json`, `data-src/history.json`, `data-src/deep.json`, and existing `oneshots/*/grades.tsv`) so every previously published run, struggle metric, probe, finding, timeline entry, and editorial note is preserved verbatim.
 2. **Direct canon ingestion across all allow-listed suites:** The builder then reads every allow-listed canon grade table (`t1`–`t11` and `t2t`) directly from the read-only lab canon, normalizes case IDs (`case_renames`), drops excluded pilots/setup-retries/invalids (`exclusions`), classifies `canon` vs. `sweep` (`tier_rules`), and upserts into the unified `runs.json` keyed by canonical `(suite_id, id)`. Existing historical enrichments (such as legacy Rust struggle telemetry or hand-written notes) are preserved when merging rather than overwritten with blanks.
-3. **Deterministic curation overlay:** `site/data/curation.json` applies standing editorial rules on every build — including locked score overrides (such as the 2026-11-10 standing decision keeping Test 7 Defiance and unpruned Flash-Next at `10/10`), harness normalization, complete model catalog synthesis (eliminating grey Unknowns), updated dual-GPU hardware metadata, and active daily-driver picks.
+3. **Deterministic curation overlay:** `data-src/curation.json` applies standing editorial rules on every build — including locked score overrides (such as the 2026-11-10 standing decision keeping Test 7 Defiance and unpruned Flash-Next at `10/10`), harness normalization, complete model catalog synthesis (eliminating grey Unknowns), updated dual-GPU hardware metadata, and active daily-driver picks.
 4. **Unified validation & privacy gate:** Every emitted file is validated against `schema/v2/*.schema.json`, checked for 100% referential integrity (`model_id`, `suite_id`, frame/live file existence), and passed through the public-repo privacy filter before landing on `main`.
 
 Because agent runs now flow directly from canon TSVs into `runs.json` on every build — while historical `history.json` rows remain as the preserved pre-cutoff archive — the manual `history.json` boundary disappears permanently.

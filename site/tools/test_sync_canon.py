@@ -78,6 +78,11 @@ realhome = sc.sanitize_text("the logs sat in /home/someone/.cache/x") or ""
 check("home path" in realhome and "/home/someone" not in realhome,
       f"a real absolute home path is still redacted (got: {realhome!r})")
 
+# The scanner must agree with the sanitizer: astro prose passes, a real host mention fails.
+astro_scan = f"A moon of the ringed planet, like {sc._TOK_HOST_T} or {sc._TOK_HOST_S}, keeps its tilt."
+check(sc.scan_privacy(astro_scan) == [], "scanner lets astronomy prose (moon, ring, planet) through")
+check(sc.scan_privacy(f"{sc._TOK_HOST_T} ran the batch at 300 W") != [], "scanner still flags a real host mention")
+
 # ---------------------------------------------------------------------------
 # Minor: parse_note_rates only accepts this run's own whole-run rate.
 # ---------------------------------------------------------------------------
@@ -147,6 +152,50 @@ print("media path safety")
 base = os.path.join(sc.SITE_DIR, "live", "orrery")
 check(sc.safe_case_dir(base, "../../etc") is None, "path traversal case id rejected")
 check(sc.safe_case_dir(base, "t5-good-case") is not None, "plain case slug accepted")
+
+# ---------------------------------------------------------------------------
+# Capped / infra-aborted runs never become speed samples, and a decode probe never
+# becomes an agent-run whole-run rate.
+# ---------------------------------------------------------------------------
+print("capped & aborted runs")
+check(sc.note_capped("TIMEOUT at 8,365.8 s (2 h 19 m) after 313 turns"), "an explicit 'TIMEOUT at N s' note is capped")
+check(sc.note_capped("the run timed out at 2,700 s with 18 turns"), "a 'timed out at N s' note is capped")
+check(sc.note_capped("capped at 2,700 s"), "a 'capped at N s' note is capped")
+check(not sc.note_capped("finished clean (no cap) after 542 s"), "a note saying 'no cap' is not capped")
+check(not sc.note_capped("the timeout -k 30 2700 line shows the timeout process was killed"), "a bare 2700 flag with no hit is not capped")
+check(not sc.note_capped("cargo test timed out after 600 s unrun"), "a test timing out inside the agent's own work is not a capped run")
+check(sc.note_harness_failure("harness failure: agent exited 137 at 2m16s"), "exit 137 / harness failure is an infra abort")
+check(not sc.note_harness_failure("agent exit 0, 42 turns"), "a clean exit is not an infra abort")
+
+cap = make_run("t4-capped", "t2", tok_s=1.96, tokens=5291, wall=2700.5)
+cap["speed"]["decode_tok_s"] = 79.05
+cap["score"]["value"] = 11
+cap["note"] = "TIMEOUT at 2,700 s"
+sc.annotate_run_validity([cap])
+check(cap["metrics"]["timed_out"] is True and cap["speed"]["tok_s"] is None and cap["speed"]["decode_tok_s"] == 79.05,
+      f"a capped run keeps decode/wall but publishes no tok_s (got {cap['speed']})")
+
+abort = make_run("t4-abort", "t2", tok_s=3.62, tokens=492, wall=136.0)
+abort["note"] = "harness failure: agent exited 137, nothing was graded"
+sc.annotate_run_validity([abort])
+check(abort["metrics"]["harness_failure"] is True and abort["speed"]["tok_s"] is None,
+      "an ungraded SIGKILL row is flagged and loses its tokens/wall ratio")
+
+rerun = make_run("t4-rerun", "t2", tok_s=22.8, tokens=6189, wall=271.4)
+rerun["score"]["value"] = 11
+rerun["note"] = "re-run of the ticket that failed with exit 137 on the first pass; passes cleanly now"
+sc.annotate_run_validity([rerun])
+check(rerun["metrics"]["harness_failure"] is False and rerun["speed"]["tok_s"] == 22.8,
+      "a graded re-run that merely cites an earlier abort keeps its rate")
+
+nores = make_run("agent-null-rate", "t2", tok_s=None)
+sc.merge_telemetry_into_run(nores, {"tok_s": 3.62, "rate_source": "proxy"}, DummyCuration())
+check(nores["speed"]["tok_s"] is None and nores["speed"]["decode_tok_s"] == 3.62,
+      f"agent-run with no volumes leaves tok_s null and keeps the decode rate (got {nores['speed']})")
+
+oneshot = make_run("oneshot-null-rate", "t5", tok_s=None)
+sc.merge_telemetry_into_run(oneshot, {"tok_s": 106.5, "rate_source": "engine"}, DummyCuration())
+check(oneshot["speed"]["tok_s"] == 106.5, "one-shot/engine rows still use the engine rate as their canonical rate")
 
 print()
 if FAILED:

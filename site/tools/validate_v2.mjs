@@ -8,7 +8,7 @@
 
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,10 @@ const REPO_ROOT = resolve(HERE, '..', '..');
 const SITE_DIR = join(REPO_ROOT, 'site');
 const V2_DIR = join(SITE_DIR, 'data', 'v2');
 const SCHEMA_DIR = join(REPO_ROOT, 'schema', 'v2');
+// Curation is a build input, not a published file: it lives in data-src/ so the Pages
+// deploy never ships it. There is exactly one copy — a stray site/data/curation.json
+// would publish raw editorial notes, so its presence is a hard failure.
+const CURATION_FILE = join(REPO_ROOT, 'data-src', 'curation.json');
 
 let failures = 0;
 let checks = 0;
@@ -322,18 +326,30 @@ const PRIVACY_RULES = [
   ['secret-assign', /(?:api[_-]?key|secret|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{20,}/i],
 ];
 
+// Astronomical context words. Keep this list identical to _ASTRO_WORDS in sync_canon.py:
+// when the two guards disagree, a legitimate orrery note passes the generator and then
+// fails CI (or the reverse), and the fix looks like a leak either way.
+const ASTRO_WORDS = ['ring', 'planet', 'orbit', 'orrery', 'solar', 'asteroid', 'sidereal', 'moon', 'gear'];
+
+function astroContext(text, start, end, window = 32) {
+  const ctx = text.slice(Math.max(0, start - window), Math.min(text.length, end + window)).toLowerCase();
+  return ASTRO_WORDS.some((w) => ctx.includes(w));
+}
+
+const ASTRO_GUARDED_RULES = new Set(['host-s-prefix', 'host-s-context', 'host-t', 'host-p']);
+
 function scanPrivacyText(text, isOrrerySvg = false) {
   const hits = [];
   for (const [name, rx] of PRIVACY_RULES) {
     if (isOrrerySvg && name === 'host-p') continue;
     if (isOrrerySvg && name === 'host-s-prefix') continue;
-    const m = rx.exec(text);
-    if (m) {
-      if (name === 'host-s-context') {
-        const ctx = text.slice(Math.max(0, m.index - 16), Math.min(text.length, m.index + m[0].length + 16)).toLowerCase();
-        if (ctx.includes('ring') || ctx.includes('planet') || ctx.includes('orbit')) continue;
-      }
+    // Every match is inspected, not just the first: one astronomy sentence must not
+    // shadow a real host token later in the same note.
+    const g = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : rx.flags + 'g');
+    for (const m of text.matchAll(g)) {
+      if (ASTRO_GUARDED_RULES.has(name) && astroContext(text, m.index, m.index + m[0].length)) continue;
       hits.push(`${name}:${m[0]}`);
+      break;
     }
   }
   return hits;
@@ -361,7 +377,7 @@ const runs = readJson(join(V2_DIR, 'runs.json'));
 const showcases = readJson(join(V2_DIR, 'showcases.json'));
 const benchmarks = readJson(join(V2_DIR, 'benchmarks.json'));
 const editorial = readJson(join(V2_DIR, 'editorial.json'));
-const curation = readJson(join(SITE_DIR, 'data', 'curation.json'));
+const curation = readJson(CURATION_FILE);
 
 validateAgainst(manifest, 'manifest.schema.json', 'manifest.json');
 validateAgainst(models, 'models.schema.json', 'models.json');
@@ -547,6 +563,69 @@ console.log(
 const decodeLeaks = runs.runs.filter((r) => r.speed && r.speed.rate_kind === 'agent-run' && r.speed.decode_tok_s != null && r.speed.tok_s != null && Math.abs(r.speed.decode_tok_s - r.speed.tok_s) < 0.005 && r.speed.tokens_out != null && r.speed.wall_s != null && Math.abs(r.speed.tok_s * r.speed.wall_s - r.speed.tokens_out) / r.speed.tokens_out > 0.35);
 check(decodeLeaks.length === 0, `no agent-run row publishes a proxy decode rate as its whole-run tok_s (${decodeLeaks.length} leaks)`);
 
+// ---------------------------------------------------------------------------
+// 2c. Capped / aborted runs: flags are consistent, rates are absent, medians skip them
+// ---------------------------------------------------------------------------
+
+console.log('2c. Capped & aborted runs');
+const flagMissing = runs.runs.filter((r) => typeof (r.metrics || {}).timed_out !== 'boolean' || typeof (r.metrics || {}).harness_failure !== 'boolean');
+check(flagMissing.length === 0, `every run carries boolean metrics.timed_out and metrics.harness_failure${flagMissing.length ? ` (${flagMissing.length} missing, e.g. ${flagMissing.slice(0, 3).map((r) => r.id).join(', ')})` : ''}`);
+
+const cappedRuns = runs.runs.filter((r) => r.metrics.timed_out || r.metrics.harness_failure);
+const cappedWithRate = cappedRuns.filter((r) => r.speed.tok_s != null);
+check(cappedWithRate.length === 0, `no capped/aborted run publishes a whole-run tok_s (${cappedRuns.length} flagged, ${cappedWithRate.length} with a rate${cappedWithRate.length ? ': ' + cappedWithRate.slice(0, 3).map((r) => r.id).join(', ') : ''})`);
+console.log(`       ${cappedRuns.filter((r) => r.metrics.timed_out).length} capped, ${cappedRuns.filter((r) => r.metrics.harness_failure).length} harness-aborted; all keep wall_s/tokens_out`);
+
+// A proxy/decode source can never stand as an agent-run whole-run rate.
+const DECODE_SOURCES = new Set(['proxy', 'decode', 'proxy-decode', 'stream-decode']);
+const decodeSourcedTok = runs.runs.filter((r) => r.speed.rate_kind === 'agent-run' && r.speed.tok_s != null && DECODE_SOURCES.has(r.speed.rate_source));
+check(decodeSourcedTok.length === 0, `no agent-run row with rate_source proxy/decode has a non-null tok_s (${decodeSourcedTok.length} rows)`);
+
+// Recompute every model speed summary from runs.json, skipping flagged rows, and compare.
+// A median computed from a capped row would make samples/median disagree here.
+const BUCKET_OF = { 'agent-run': 'agent_run', 'one-shot': 'one_shot', 'two-turn': 'two_turn', 'short-benchmark': 'short_benchmark' };
+const recount = new Map();
+for (const r of runs.runs) {
+  if (r.metrics.timed_out || r.metrics.harness_failure) continue;
+  const bucket = BUCKET_OF[r.speed.rate_kind];
+  if (!bucket || bucket === 'short_benchmark') continue;
+  if (r.speed.tok_s == null && r.speed.ttft_s == null && r.speed.prefill_tok_s == null) continue;
+  const key = `${r.model_id}\u0000${bucket}`;
+  if (!recount.has(key)) recount.set(key, { n: 0, toks: [] });
+  const cell = recount.get(key);
+  cell.n++;
+  if (r.speed.tok_s != null) cell.toks.push(r.speed.tok_s);
+}
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const summaryMismatch = [];
+for (const [mid, m] of Object.entries(models.models)) {
+  for (const bucket of ['agent_run', 'one_shot', 'two_turn']) {
+    const got = m.speeds ? m.speeds[bucket] : null;
+    const cell = recount.get(`${mid}\u0000${bucket}`);
+    const n = cell ? cell.n : 0;
+    const med = cell && cell.toks.length ? Math.round(median(cell.toks) * 100) / 100 : null;
+    if (n === 0) {
+      if (got) summaryMismatch.push(`${mid}/${bucket}: summary but no runs`);
+      continue;
+    }
+    if (!got) {
+      summaryMismatch.push(`${mid}/${bucket}: ${n} runs but no summary`);
+      continue;
+    }
+    if (got.samples !== n || (med === null ? got.tok_s_median != null : got.tok_s_median == null || Math.abs(got.tok_s_median - med) > 0.011)) {
+      summaryMismatch.push(`${mid}/${bucket}: summary samples ${got.samples}/median ${got.tok_s_median} vs runs ${n}/${med}`);
+    }
+  }
+}
+check(summaryMismatch.length === 0, `model speed summaries recompute from unflagged runs only (${summaryMismatch.length} mismatches${summaryMismatch.length ? ': ' + summaryMismatch.slice(0, 3).join(' | ') : ''})`);
+const flaggedInSummaries = cappedRuns.filter((r) => models.models[r.model_id] && models.models[r.model_id].speeds && models.models[r.model_id].speeds[BUCKET_OF[r.speed.rate_kind]] && r.speed.tok_s != null);
+check(flaggedInSummaries.length === 0, 'no flagged row contributes a tok_s to any model summary');
+
 // Exact manifest.files bytes & sha256 verification
 let fileMetaBad = [];
 for (const [k, entry] of Object.entries(manifest.files)) {
@@ -582,15 +661,35 @@ for (const cid of q19Cases) {
 // ---------------------------------------------------------------------------
 
 console.log('3. Privacy & security scan');
+// Every published file under site/ ships to the public Pages deployment (site/tools is
+// stripped by the workflow), so the scan must cover the app itself — assets, index.html,
+// the text payloads of live/, and the frame filenames — not just the JSON and docs.
+const TEXT_EXTS = new Set([
+  '.js', '.mjs', '.cjs', '.css', '.html', '.htm', '.json', '.svg',
+  '.txt', '.md', '.xml', '.yml', '.yaml', '.webmanifest', '.map', '.csv',
+]);
+const siteFiles = walkFiles(SITE_DIR).filter((p) => {
+  const top = relative(SITE_DIR, p).split(sep)[0];
+  return top !== 'tools';
+});
+const siteTextFiles = siteFiles.filter((p) => TEXT_EXTS.has(extname(p).toLowerCase()));
+const frameFiles = siteFiles.filter((p) => relative(SITE_DIR, p).split(sep)[0] === 'frames');
+
 const scanTargets = [
-  ...walkFiles(join(SITE_DIR, 'data')),
-  ...walkFiles(join(SITE_DIR, 'live')),
+  ...siteTextFiles,
   ...walkFiles(join(REPO_ROOT, 'docs')),
   ...walkFiles(join(REPO_ROOT, 'data-src')),
   join(REPO_ROOT, 'README.md'),
   ...walkFiles(SCHEMA_DIR),
   join(REPO_ROOT, 'DESIGN.md'),
 ].filter((p) => existsSync(p) && statSync(p).isFile());
+
+// Guard self-test: the astronomy exemption (same context rule as sanitize_text) must let
+// a planet/moon sentence through without becoming a hole for a real host mention. The
+// tokens are constructed, so this file passes its own scan.
+const astroProse = `A moon of the ringed planet, like ${TOK_HOST_T} or ${TOK_HOST_S}, keeps its tilt.`;
+check(scanPrivacyText(astroProse).length === 0, 'astronomy prose naming a moon, a ring and a planet passes the host-name guard');
+check(scanPrivacyText(`${TOK_HOST_T} ran the batch at 300 W`).length > 0, 'a real host mention in the same note still fails the host-name guard');
 
 const privacyHits = [];
 for (const fp of scanTargets) {
@@ -600,7 +699,19 @@ for (const fp of scanTargets) {
     privacyHits.push(`${relative(REPO_ROOT, fp)} -> ${hits.slice(0, 3).join(', ')}`);
   }
 }
-check(privacyHits.length === 0, `privacy scan clean across ${scanTargets.length} files (${privacyHits.length} hits${privacyHits.length ? ': ' + privacyHits.slice(0, 5).join(' | ') : ''})`);
+// Binary frame payloads cannot be read as text, but their path is published in the repo
+// and served to every visitor, so apply the same rules to the frame path strings.
+for (const fp of frameFiles) {
+  const relPath = relative(SITE_DIR, fp).split(sep).join('/');
+  const hits = scanPrivacyText(relPath);
+  if (hits.length) {
+    privacyHits.push(`${relative(REPO_ROOT, fp)} (path) -> ${hits.slice(0, 3).join(', ')}`);
+  }
+}
+check(
+  privacyHits.length === 0,
+  `privacy scan clean across ${scanTargets.length} published text files + ${frameFiles.length} frame paths (${privacyHits.length} hits${privacyHits.length ? ': ' + privacyHits.slice(0, 5).join(' | ') : ''})`
+);
 
 console.log(failures ? `\n${failures} of ${checks} checks FAILED` : `\nALL ${checks} checks PASSED`);
 process.exit(failures ? 1 : 0);

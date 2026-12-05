@@ -1,8 +1,13 @@
-# data-src: legacy build inputs (not deployed)
+# data-src: build inputs (not deployed)
 
-These files feed the legacy single-file snapshot `data-src/bakeoff.json`. They are **build inputs only** and live
-outside `site/`, so the Pages workflow never publishes them. The current v2 site renders `site/data/v2/*.json`
-(see [docs/site-v2-architecture.md](../docs/site-v2-architecture.md)).
+These files are **build inputs only** and live outside `site/`, so the Pages workflow never publishes them. The
+current v2 site renders `site/data/v2/*.json` (see [docs/site-v2-architecture.md](../docs/site-v2-architecture.md)).
+
+`curation.json` is the reviewed editorial overlay for the v2 pipeline (suite allow-list, case exclusions, model
+metadata patches, editorial picks). `sync_canon.py` reads it from here and `validate_v2.mjs` validates it here; it must
+never move back under `site/`, where Pages would serve the raw curation notes.
+
+These files also feed the legacy single-file snapshot `data-src/bakeoff.json`:
 
 `bakeoff.json` is the legacy `bakeoff-site/1` snapshot. `site/index.html` and `site/assets/*.js` are a renderer for the
 v2 JSON; every number, list, chart, chip and count on the page is derived from `site/data/v2/*.json` at load time.

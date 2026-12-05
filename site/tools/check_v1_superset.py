@@ -32,7 +32,8 @@ def read_json(path):
         return json.load(f)
 
 
-curation = read_json(os.path.join(REPO, "site", "data", "curation.json"))
+curation_path = os.path.join(REPO, "data-src", "curation.json")
+curation = read_json(curation_path)
 cur = sc.CurationEngine(curation)
 dash = read_json(os.path.join(REPO, "reports", "dashboard", "data.json"))
 hist = read_json(sc.repo_data_file("history.json"))
