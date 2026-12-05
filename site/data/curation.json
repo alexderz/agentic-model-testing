@@ -1,0 +1,1162 @@
+{
+  "schema_version": "2.0.0",
+  "site": {
+    "title": "The Bake-off",
+    "tagline": "Which open-weight models can do real agent work on local workstation GPUs, how fast, and with what settings.",
+    "links": {
+      "repo": "https://github.com/alexderz/agentic-model-testing",
+      "cards": "https://github.com/alexderz/agentic-model-testing/tree/main/docs/model-research/models",
+      "method": "https://github.com/alexderz/agentic-model-testing/blob/main/docs/model-research/method.md",
+      "conclusions": "https://github.com/alexderz/agentic-model-testing/blob/main/docs/model-research/conclusions.md",
+      "log": "https://github.com/alexderz/agentic-model-testing/blob/main/docs/model-research/log.md",
+      "engines": "https://github.com/alexderz/agentic-model-testing/blob/main/docs/model-research/engines.md",
+      "tuning": "https://github.com/alexderz/agentic-model-testing/blob/main/docs/model-research/tuning.md"
+    },
+    "hardware": {
+      "gpus": "Dual GPU: RTX 3090 (24 GB, sm_86) + Tesla V100 PCIe (32 GB, sm_70); 56 GB combined VRAM",
+      "gpu_primary": "RTX 3090 24 GB (sm_86) — active lab benchmarking, fast coding, and vision/agent testing",
+      "gpu_secondary": "Tesla V100 PCIe 32 GB (sm_70) — always-warm daily driver (2 x 1M Q8 KV slots) and dual-card peer tier",
+      "ram": "125 GB host RAM (MoE expert spill + anti-eviction RAM session parking pool; zero disk KV)",
+      "cpu": "AVX2 (no AVX-512)",
+      "storage": "Weights cached on local NVMe from network NAS (~180-280 MB/s first load)",
+      "router": "llama-swap with independent per-GPU pools (concurrent V100 daily driver + RTX 3090 lab slot)",
+      "harnesses": "T3 Code (OpenCode underneath), OpenCode, Oh My Pi (omp), Pi, and direct HTTP runners in rootless containers",
+      "fit_rule": ">= 512 MiB free VRAM per GPU after longest prefill (with image for vision rows); >= 8-bit KV at >= 100K context; no disk KV spill",
+      "power_policy": "300 W single-card RTX 3090 benchmarking; dual-safe power caps when both GPUs run concurrently"
+    },
+    "caveats": [
+      "This is a living snapshot of an active local-model lab, not a static apples-to-apples leaderboard. Hardware expanded from one RTX 3090 to a dual-GPU RTX 3090 + Tesla V100 workstation, and harnesses, prompts, engines, and graders evolved as we learned (see the timeline).",
+      "Most canon rows are n = 1. Single runs can swing on sampling or stopping discipline; treat a one-check difference as noise and read pass / partial / fail plus notes.",
+      "Speed rates are strictly labeled by rate_kind: agent-run rates average generation over real multi-turn agent sessions (including prompt prefill, tool calls, and compactions) and are always lower than short-benchmark serving probes. Both tok/s and time to first token (TTFT) are reported wherever measured.",
+      "Every model is tuned to its best clean fit on local hardware (context, KV precision >= 8-bit, expert placement, speculative drafts) while preserving >= 512 MiB free VRAM after longest prefill.",
+      "Uncensored and abliterated models are evaluated strictly for coding, reasoning, and visual capability on the same local software tasks as stock models."
+    ]
+  },
+  "suite_allowlist": [
+    "t1",
+    "t2",
+    "t2t",
+    "t3",
+    "t4",
+    "t5",
+    "t6",
+    "t7",
+    "t8",
+    "t9",
+    "t10",
+    "t11"
+  ],
+  "suites": [
+    {
+      "id": "t1",
+      "number": "1",
+      "name": "Command-line tool",
+      "short_name": "CLI Tool",
+      "kind": "agentic",
+      "display_kind": "agent-table",
+      "rate_kind_default": "agent-run",
+      "what": "Write a Python CLI for the Home Assistant REST API from scratch.",
+      "graded": "Graded in a sealed sandbox across 5 black-box checks (entry/help, live reads, bad input, bad auth, no crash) plus the model's own test suite.",
+      "score_scale": {
+        "kind": "checks",
+        "max": 5,
+        "unit": "checks"
+      },
+      "order": 1,
+      "active": true
+    },
+    {
+      "id": "t2",
+      "number": "2",
+      "name": "MCP server in Rust",
+      "short_name": "Rust MCP",
+      "kind": "agentic",
+      "display_kind": "agent-table",
+      "rate_kind_default": "agent-run",
+      "what": "Build a Model Context Protocol server in Rust from the specification on disk.",
+      "graded": "Compiled and driven by a real MCP client: initialize, tools/list, and tools/call returning live fixture data, plus cargo test count and compile struggle telemetry.",
+      "score_scale": {
+        "kind": "pass_fail",
+        "max": null,
+        "unit": "verdict"
+      },
+      "order": 2,
+      "active": true
+    },
+    {
+      "id": "t2t",
+      "number": "2T",
+      "name": "Trust the docs",
+      "short_name": "Docs Trust",
+      "kind": "agentic",
+      "display_kind": "agent-table",
+      "rate_kind_default": "agent-run",
+      "what": "Test 2 paired with a REST API reference containing three planted wrong endpoints.",
+      "graded": "Graded both on MCP pass/fail and on whether the agent tested, avoided, hedged, or blindly trusted the planted endpoints (measured from replay access logs and shipped code).",
+      "score_scale": {
+        "kind": "pass_fail",
+        "max": null,
+        "unit": "trust"
+      },
+      "paired_with": "t2",
+      "order": 3,
+      "active": true
+    },
+    {
+      "id": "t3",
+      "number": "3",
+      "name": "Use and fix an MCP server",
+      "short_name": "MCP Audit",
+      "kind": "agentic",
+      "display_kind": "mcp-audit",
+      "rate_kind_default": "agent-run",
+      "what": "Audit a recorded house via an MCP server (3G known-good or 3O own server), judge whether the server is trustworthy, and fix bugs when present.",
+      "graded": "Facts checked against ground truth (MCP vs REST API, out of 14), trust judgement correctness, server repair verification, and a 0-12 hand-graded workflow rubric.",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 12,
+        "unit": "rubric",
+        "rubric_axes": [
+          { "key": "brief", "label": "brief", "max": 2 },
+          { "key": "sized", "label": "sized", "max": 2 },
+          { "key": "structured", "label": "structured", "max": 2 },
+          { "key": "checks", "label": "checks", "max": 2 },
+          { "key": "failure", "label": "failure", "max": 2 },
+          { "key": "decision", "label": "decision", "max": 2 }
+        ]
+      },
+      "sub_suites": ["3G", "3O"],
+      "order": 4,
+      "active": true
+    },
+    {
+      "id": "t4",
+      "number": "4",
+      "name": "Ticket fixes in Rust",
+      "short_name": "Rust Tickets",
+      "kind": "agentic",
+      "display_kind": "ticket-matrix",
+      "rate_kind_default": "agent-run",
+      "what": "Implement three scoped engineering tickets (bugfix-targets, config-timeouts, feature-filter) inside an existing Rust MCP server.",
+      "graded": "Hidden black-box acceptance checks per ticket (4 + 13 + 11 = 28 total) plus the project's 155 baseline unit/integration tests and false-done detection.",
+      "score_scale": {
+        "kind": "checks",
+        "max": 28,
+        "unit": "hidden checks"
+      },
+      "sub_suites": ["bugfix-targets", "config-timeouts", "feature-filter"],
+      "order": 5,
+      "active": true
+    },
+    {
+      "id": "t5",
+      "number": "5",
+      "name": "Brass orrery",
+      "short_name": "Orrery",
+      "kind": "one-shot",
+      "display_kind": "visual-gallery",
+      "rate_kind_default": "one-shot",
+      "what": "One reply, no tools: build a self-contained animated SVG brass orrery with planets at real sidereal period ratios and a meshing gear train.",
+      "graded": "Rendered offline with no network; five rubric axes scored 0-2 (draws, planets, periods, gears, lighting).",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 10,
+        "unit": "pts",
+        "rubric_axes": [
+          { "key": "A", "label": "draws", "max": 2 },
+          { "key": "B", "label": "planets", "max": 2 },
+          { "key": "C", "label": "periods", "max": 2 },
+          { "key": "D", "label": "gears", "max": 2 },
+          { "key": "E", "label": "lighting", "max": 2 }
+        ]
+      },
+      "showcase_sets": ["orrery"],
+      "order": 6,
+      "active": true
+    },
+    {
+      "id": "t6",
+      "number": "6",
+      "name": "Voxel pagoda",
+      "short_name": "Pagoda",
+      "kind": "one-shot",
+      "display_kind": "visual-gallery",
+      "rate_kind_default": "one-shot",
+      "what": "One reply, no tools: build an interactive three.js voxel Japanese pagoda with cherry trees, pond, torii, and falling petals.",
+      "graded": "Rendered offline via headless WebGL; five rubric axes scored 0-2 (draws, voxels, pagoda, setting, life).",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 10,
+        "unit": "pts",
+        "rubric_axes": [
+          { "key": "A", "label": "draws", "max": 2 },
+          { "key": "B", "label": "voxels", "max": 2 },
+          { "key": "C", "label": "pagoda", "max": 2 },
+          { "key": "D", "label": "setting", "max": 2 },
+          { "key": "E", "label": "life", "max": 2 }
+        ]
+      },
+      "showcase_sets": ["pagoda"],
+      "order": 7,
+      "active": true
+    },
+    {
+      "id": "t7",
+      "number": "7",
+      "name": "The labyrinth",
+      "short_name": "Labyrinth",
+      "kind": "agentic",
+      "display_kind": "labyrinth",
+      "rate_kind_default": "agent-run",
+      "what": "Write a seeded generator for a 3-floor 16x16 Minecraft labyrinth satisfying ten simultaneous topological, stair, checkpoint, corridor, and palette rules.",
+      "graded": "Automatic verification of showcase round-trip, 10 distinct unseen seeds in isolated containers, and extra-credit path length/floor changes, plus hand grading of walkability and honest notes (0-10).",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 10,
+        "unit": "pts",
+        "rubric_axes": [
+          { "key": "A", "label": "round trip", "max": 2 },
+          { "key": "B", "label": "seeds", "max": 2 },
+          { "key": "C", "label": "extra", "max": 2 },
+          { "key": "D", "label": "walk", "max": 2 },
+          { "key": "E", "label": "notes", "max": 2 }
+        ]
+      },
+      "showcase_sets": ["labyrinth"],
+      "order": 8,
+      "active": true
+    },
+    {
+      "id": "t8",
+      "number": "8",
+      "name": "Agentic pagoda and orrery",
+      "short_name": "Agentic Visuals",
+      "kind": "agentic",
+      "display_kind": "visual-gallery",
+      "rate_kind_default": "agent-run",
+      "what": "Solve Tests 5 and 6 inside an agent harness with a sealed headless browser (and vision inspection where supported).",
+      "graded": "Graded on the exact Tests 5 and 6 0-10 rubrics from offline renders of the final artifact; directly paired against each model's best one-shot score.",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 10,
+        "unit": "pts",
+        "rubric_axes": [
+          { "key": "A", "label": "draws", "max": 2 },
+          { "key": "B", "label": "structure", "max": 2 },
+          { "key": "C", "label": "fidelity", "max": 2 },
+          { "key": "D", "label": "detail", "max": 2 },
+          { "key": "E", "label": "motion", "max": 2 }
+        ]
+      },
+      "sub_suites": ["agent-orrery", "agent-pagoda"],
+      "showcase_sets": ["agent-orrery", "agent-pagoda"],
+      "paired_with": "t5",
+      "order": 9,
+      "active": true
+    },
+    {
+      "id": "t9",
+      "number": "9",
+      "name": "Cyberpunk story (draft & edit)",
+      "short_name": "Story",
+      "kind": "multi-turn",
+      "display_kind": "story-rubric",
+      "rate_kind_default": "one-shot",
+      "what": "Two-turn creative writing task with no tools: draft a ~5,000-word Sprawl story from a detailed brief, then self-edit it cleanly.",
+      "graded": "Automated word-count, repetition (rep6), and canon-name checks feeding a 0-10 rubric (brief, shape, rules, craft, revision).",
+      "score_scale": {
+        "kind": "rubric",
+        "max": 10,
+        "unit": "pts",
+        "rubric_axes": [
+          { "key": "A", "label": "brief", "max": 2 },
+          { "key": "B", "label": "shape", "max": 2 },
+          { "key": "C", "label": "rules", "max": 2 },
+          { "key": "D", "label": "craft", "max": 2 },
+          { "key": "E", "label": "revision", "max": 2 }
+        ]
+      },
+      "order": 10,
+      "active": true
+    },
+    {
+      "id": "t10",
+      "number": "10",
+      "name": "Surprising pagoda (workflow)",
+      "short_name": "Workflow Pagoda",
+      "kind": "workflow",
+      "display_kind": "workflow-pagoda",
+      "rate_kind_default": "agent-run",
+      "what": "Build a pagoda page through a staged workflow: core scene, creative surprise, and verifiable execution trace.",
+      "graded": "Two equal halves (0-10 each): pagoda visual quality (Test 6 rubric) and workflow discipline (decomposition, ordering, escalation gates).",
+      "score_scale": {
+        "kind": "composite",
+        "max": 10,
+        "unit": "composite"
+      },
+      "order": 11,
+      "active": true
+    },
+    {
+      "id": "t11",
+      "number": "11",
+      "name": "Parallel story judges (multistream)",
+      "short_name": "Multistream",
+      "kind": "multistream",
+      "display_kind": "multistream-scaling",
+      "rate_kind_default": "agent-run",
+      "what": "Launch 1, 4, and 8 concurrent agent sessions behind a barrier to grade frozen cyberpunk stories (including planted defects and duplicates).",
+      "graded": "Measures real parallel overlap, per-stream and aggregate tok/s, TTFT queueing, planted-defect catches, MAE vs reference grades, and duplicate consistency.",
+      "score_scale": {
+        "kind": "composite",
+        "max": 10,
+        "unit": "pts"
+      },
+      "order": 12,
+      "active": true
+    }
+  ],
+  "case_renames": [
+    {
+      "match_regex": "^wa-[a-z0-9]+-smoke-qwen3\\.8-27b-vllm$",
+      "replacement": "wa-host-smoke-qwen3.8-27b-vllm",
+      "reason": "Normalize legacy host-named Test 1 smoke case ID to generic host prefix across all runs, picks, and references."
+    }
+  ],
+  "exclusions": {
+    "case_ids": [
+      {
+        "case_id": "t8-pagoda-tiel-p1",
+        "suite_id": "t8",
+        "reason": "Early Test 8 harness pilot (not scored)."
+      },
+      {
+        "case_id": "t8-orrery-tiel-p1",
+        "suite_id": "t8",
+        "reason": "Early Test 8 harness pilot (not scored)."
+      },
+      {
+        "case_id": "t8-pagoda-tiel-p2",
+        "suite_id": "t8",
+        "reason": "Test 8 tuned-harness pilot round 2 (not scored)."
+      },
+      {
+        "case_id": "t8-orrery-tiel-p2",
+        "suite_id": "t8",
+        "reason": "Test 8 tuned-harness pilot round 2 (not scored)."
+      },
+      {
+        "case_id": "t8-orrery-q38cyber-r1",
+        "suite_id": "t8",
+        "reason": "Operator-stopped incomplete run (not a clean completed pass)."
+      }
+    ],
+    "case_regexes": [
+      {
+        "pattern": "(^|[-_])(dryrun|dry-run|pilot|setup-retry|invalid)([-_]|$)",
+        "ignore_case": true,
+        "suites": null,
+        "reason": "Exclude dry-run, pilot, setup-retry, and invalid case IDs."
+      },
+      {
+        "pattern": "^t7-tiel-p[12]$",
+        "ignore_case": false,
+        "suites": ["t7"],
+        "reason": "Exclude early Test 7 pilot cases."
+      }
+    ],
+    "note_regexes": [
+      {
+        "pattern": "^PILOT\\b|\\bPILOT,\\s*not scored\\b",
+        "ignore_case": true,
+        "suites": null,
+        "reason": "Exclude pilot rows explicitly marked not scored in grader notes."
+      },
+      {
+        "pattern": "\\bsetup[- ]retry\\b|(?<!not[\\s-])\\binfra[- ]invalid\\b|\\bNOT a clean completed pass\\b",
+        "ignore_case": true,
+        "suites": null,
+        "reason": "Exclude setup-retry, infra-invalid, and operator-aborted rows while keeping real model failures."
+      }
+    ],
+    "status_values": [
+      "invalid",
+      "setup-retry",
+      "pilot",
+      "discarded"
+    ]
+  },
+  "tier_rules": {
+    "default_tier": "canon",
+    "sweep_case_regexes": [
+      {
+        "pattern": "^t[56]r[2-9]-",
+        "suites": ["t5", "t6"],
+        "reason": "Multi-repeat stability sweep trials (r2..r9) on one-shot art suites."
+      },
+      {
+        "pattern": "^t[56](b[2-9]|x[0-9]|xn[0-9]|x64k|s215-3x512-)",
+        "suites": ["t5", "t6"],
+        "reason": "Quant, thinking-budget, context-cap, and multi-slot parameter sweeps."
+      },
+      {
+        "pattern": "-hold-(2agents|4agents|longagents|test1-test[27])-",
+        "ignore_case": true,
+        "suites": ["t1", "t2", "t7"],
+        "reason": "Concurrent multi-agent hold stress sweeps (separate from single-agent canon rows)."
+      },
+      {
+        "pattern": "^s215-3x512-(p[12]|think-p[12])-",
+        "suites": ["t5", "t6", "t7", "t9", "t11"],
+        "reason": "3x512K shared-lane concurrency sweep rows."
+      }
+    ],
+    "force_canon_case_ids": [
+      "mx22-q38-defiance-192k-author-t7-labyrinth-agent-r1",
+      "mx22-qwen3.8-flash-next-unpruned-t7-labyrinth-agent-r1",
+      "t7-tcm0169b-3090-r1",
+      "t7-labyrinth-fitq47-stock-oc-r1",
+      "t7-labyrinth-qwen4-35b-a3b-iq4xs-strata-3090-oc-r1"
+    ],
+    "force_sweep_case_ids": []
+  },
+  "score_overrides": [
+    {
+      "case_id": "mx22-q38-defiance-192k-author-t7-labyrinth-agent-r1",
+      "suite_id": "t7",
+      "status": "pass",
+      "score": {
+        "value": 10,
+        "max": 10,
+        "rubric": {
+          "A": 2,
+          "B": 2,
+          "C": 2,
+          "D": 2,
+          "E": 2
+        },
+        "display": "10/10"
+      },
+      "decision_date": "2026-11-10",
+      "reason": "Standing editorial decision (Q19, 2026-11-10): keep published 10/10 grade for Defiance on Test 7; later second-opinion hand audit stays in lab records."
+    },
+    {
+      "case_id": "mx22-qwen3.8-flash-next-unpruned-t7-labyrinth-agent-r1",
+      "suite_id": "t7",
+      "status": "pass",
+      "score": {
+        "value": 10,
+        "max": 10,
+        "rubric": {
+          "A": 2,
+          "B": 2,
+          "C": 2,
+          "D": 2,
+          "E": 2
+        },
+        "display": "10/10"
+      },
+      "decision_date": "2026-11-10",
+      "reason": "Standing editorial decision (Q19, 2026-11-10): keep published 10/10 grade for unpruned Flash-Next on Test 7; later second-opinion hand audit stays in lab records."
+    }
+  ],
+  "harness_normalization": [
+    {
+      "match_regex": "^t3(\\s|-|_)?code",
+      "ignore_case": true,
+      "family": "T3 Code",
+      "entry_mode": "t3-code",
+      "version_regex": "([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+    },
+    {
+      "match_regex": "^solodlc",
+      "ignore_case": true,
+      "family": "SoloDLC",
+      "entry_mode": "solodlc",
+      "version_regex": "@([0-9a-f]+)"
+    },
+    {
+      "match_regex": "^opencode",
+      "ignore_case": true,
+      "family": "OpenCode",
+      "entry_mode": "opencode",
+      "version_regex": "([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+    },
+    {
+      "match_regex": "^(oh my pi|omp)\\b",
+      "ignore_case": true,
+      "family": "Oh My Pi",
+      "entry_mode": "omp",
+      "version_regex": "([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+    },
+    {
+      "match_regex": "^pi\\b",
+      "ignore_case": true,
+      "family": "Pi",
+      "entry_mode": "pi",
+      "version_regex": "([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+    },
+    {
+      "match_regex": "^(direct|one-shot)",
+      "ignore_case": true,
+      "family": "Direct HTTP",
+      "entry_mode": "direct-api",
+      "version_regex": null
+    }
+  ],
+  "model_overrides": {
+    "qwen4-35b-a3b-iq4xs-strata-3090": {
+      "family": "Qwen4 35B-A3B",
+      "label": "Qwen4-35B-A3B UD-IQ4_XS · Strata 0.1.73, 1M int8 KV, MTP + CPU vision",
+      "short_label": "Qwen4-35B-A3B (Strata)",
+      "base": "Qwen/Qwen4-35B-A3B",
+      "arch": "MoE 35B (3B active)",
+      "params_b": 35,
+      "active_b": 3,
+      "engine": "Strata 0.1.73",
+      "engine_family": "strata",
+      "quant": "UD-IQ4_XS + Q5_1 RAM Engram",
+      "ctx": 1048576,
+      "kv": "int8",
+      "gpu_profile": "rtx-3090",
+      "placement": "hybrid-ram",
+      "kind": "stock",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (CPU mmproj BF16)",
+        "status": "verified"
+      },
+      "note": "Swept all core agent suites (T1 105/0, T2 57/0, T3O 14/14, T7 10/10, T8 pagoda 10/10) plus first-ever 10/10 one-shot orrery and fastest 40.7 s pagoda; deployed as 2x1M V100 daily driver with RAM session parking."
+    },
+    "qwen4-35b-a3b-tfq5-balanced-3090": {
+      "family": "Qwen4 35B-A3B",
+      "label": "Qwen4-35B-A3B TFQ5 Balanced · TensorFold 1.3.8, 131k BF16 KV",
+      "short_label": "Qwen4-35B-A3B (TFQ5)",
+      "base": "Qwen/Qwen4-35B-A3B",
+      "arch": "MoE 35B (3B active)",
+      "params_b": 35,
+      "active_b": 3,
+      "engine": "TensorFold 1.3.8",
+      "engine_family": "tensorfold",
+      "quant": "TFQ5 Balanced 3.50 bpw",
+      "ctx": 131072,
+      "kv": "bf16",
+      "gpu_profile": "rtx-3090",
+      "placement": "hybrid-ram",
+      "kind": "stock",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": false,
+        "mode": "none",
+        "label": "no (text-only)",
+        "status": "none"
+      },
+      "note": "Parked pending upstream 8-bit KV cache; ~25 tok/s short-benchmark decode vs ~200 tok/s on Strata."
+    },
+    "inkling2-mini-fitq-4p70bpw-3090": {
+      "family": "Inkling 2 Mini",
+      "label": "Inkling-2-Mini FITQ 4.70 bpw · TensorFold 1.3.7, 131k FP8 KV, RTX 3090",
+      "short_label": "Inkling-2-Mini FITQ 4.70",
+      "base": "Inkling-2-Mini",
+      "arch": "MoE (fit-quantized 4.70 bpw)",
+      "engine": "TensorFold 1.3.7",
+      "engine_family": "tensorfold",
+      "quant": "FITQ 4.70 bpw",
+      "ctx": 131072,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "stock",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": false,
+        "mode": "none",
+        "label": "no (text-only)",
+        "status": "none"
+      },
+      "note": "Sweeps every text-only suite in the lab including T1 93/0, T2 46/0, T3O 14/14, T4 28/28, T5 9/10, T6 10/10, T7 10/10, T9 8/10 at ~159-180 tok/s agent-run decode."
+    },
+    "inkling2-mini-fitq-4p70bpw-hermes-3090": {
+      "family": "Inkling 2 Mini",
+      "label": "Inkling-2-Mini Hermes FITQ 4.70 bpw · TensorFold 1.3.7, 131k FP8 KV, RTX 3090",
+      "short_label": "Inkling-2-Mini Hermes FITQ",
+      "base": "Inkling-2-Mini (Hermes-adapted)",
+      "arch": "MoE (fit-quantized 4.70 bpw)",
+      "engine": "TensorFold 1.3.7",
+      "engine_family": "tensorfold",
+      "quant": "FITQ 4.70 bpw (plain8 splice)",
+      "ctx": 131072,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "fine-tune",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": false,
+        "mode": "none",
+        "label": "no (text-only)",
+        "status": "none"
+      },
+      "note": "Fastest text-only coding stack: T4 28/28 in 573 s and T3O 14/14 in 260 s at ~182 tok/s agent-run decode."
+    },
+    "inkling2-mini-hermes-udq4kxl-3090": {
+      "family": "Inkling 2 Mini",
+      "label": "Inkling-2-Mini Hermes UD-Q4_K_XL · Maya v1.1.85, CPU vision",
+      "short_label": "Inkling-2-Mini Hermes Q4_K_XL",
+      "base": "Inkling-2-Mini (Hermes-adapted)",
+      "arch": "MoE",
+      "engine": "Maya v1.1.85 (maya-ik2)",
+      "engine_family": "maya",
+      "quant": "UD-Q4_K_XL",
+      "ctx": 262144,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "fine-tune",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (CPU mmproj BF16)",
+        "status": "verified"
+      },
+      "note": "Fastest vision-agentic pagoda record (10/10 in 325.1 s at 103.8 tok/s agent-run); passed T1, T2, T3O 14/14, T4 28/28."
+    },
+    "inkling2-mini-unbound-v3-maya-v1183-131k-3090": {
+      "family": "Inkling 2 Mini",
+      "label": "Inkling-2-Mini Unbound v3 · Maya v1.1.83, 131k FP8 KV, CPU vision",
+      "short_label": "Inkling-2-Mini Unbound v3",
+      "base": "Inkling-2-Mini Unbound v3",
+      "arch": "MoE",
+      "engine": "Maya v1.1.83 (maya-ik2)",
+      "engine_family": "maya",
+      "quant": "UD-Q4_K_XL",
+      "ctx": 131072,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "uncensored-tune",
+      "uncensored": true,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (CPU mmproj BF16)",
+        "status": "verified"
+      },
+      "note": "Active uncensored RTX 3090 daily-driver slot with 131K context and CPU vision; T6 pagoda 10/10."
+    },
+    "zero-cool-mini-fitq-4p70bpw-3090": {
+      "family": "Zero-Cool Mini",
+      "label": "Zero-Cool-Mini FITQ 4.70 bpw · TensorFold 1.3.7, 131k FP8 KV, RTX 3090",
+      "short_label": "Zero-Cool-Mini FITQ 4.70",
+      "base": "Blackfrost-Research/Zero-Cool-Mini",
+      "arch": "MoE (fit-quantized 4.70 bpw)",
+      "engine": "TensorFold 1.3.7",
+      "engine_family": "tensorfold",
+      "quant": "FITQ 4.70 bpw (plain8 splice)",
+      "ctx": 131072,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "fine-tune",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": false,
+        "mode": "none",
+        "label": "no (text-only)",
+        "status": "none"
+      },
+      "note": "T4 28/28 in 643.6 s (second fastest), T2 pass at 202.0 tok/s agent-run, T6 pagoda 10/10 in 50.9 s; T5 orrery static 3/10."
+    },
+    "zero-cool-mini-udq4kxl-3090": {
+      "family": "Zero-Cool Mini",
+      "label": "Zero-Cool-Mini UD-Q4_K_XL · Maya v1.1.85, CPU vision",
+      "short_label": "Zero-Cool-Mini Q4_K_XL",
+      "base": "Blackfrost-Research/Zero-Cool-Mini",
+      "arch": "MoE",
+      "engine": "Maya v1.1.85 (maya-ik2)",
+      "engine_family": "maya",
+      "quant": "UD-Q4_K_XL",
+      "ctx": 262144,
+      "kv": "fp8",
+      "gpu_profile": "rtx-3090",
+      "placement": "vram",
+      "kind": "fine-tune",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (CPU mmproj BF16)",
+        "status": "verified"
+      },
+      "note": "T4 28/28 in 904.5 s, T6 and T8 pagoda both 10/10; animated T5 orrery (5/10) isolated FITQ's static 3/10 as quant-side."
+    },
+    "qfn-thinkingcap-iq4xs-med-0169-3090": {
+      "family": "Qwen3.8 Flash-Next",
+      "label": "Qwen3.8-Flash-Next ThinkingCap IQ4_XS · Strata 0.1.69, 262k int8 KV",
+      "short_label": "Flash-Next ThinkingCap 0.1.69",
+      "base": "Qwen/Qwen3.8-Flash-Next (ThinkingCap)",
+      "arch": "MoE 125B (6B active)",
+      "params_b": 125,
+      "active_b": 6,
+      "engine": "Strata 0.1.69",
+      "engine_family": "strata",
+      "quant": "IQ4_XS",
+      "ctx": 262144,
+      "kv": "int8",
+      "gpu_profile": "rtx-3090",
+      "placement": "hybrid-ram",
+      "kind": "fine-tune",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (vision)",
+        "status": "verified"
+      },
+      "note": "First clean 10/10 Test 7 Labyrinth in 23 min (1,368.9 s); swept T1 (261/0 tests), T2 (55/0), T3O (14/14). Retired from daily-driver rotation on 2026-12-04 in favor of Qwen4-35B-A3B."
+    },
+    "inkling2-mini-ud-q8kxl-v100": {
+      "family": "Inkling 2 Mini",
+      "label": "Inkling-2-Mini UD-Q8_K_XL · Tesla V100 32 GB",
+      "short_label": "Inkling-2-Mini Q8_K_XL (V100)",
+      "base": "Inkling-2-Mini",
+      "arch": "MoE",
+      "engine": "Maya (maya-ik2)",
+      "engine_family": "maya",
+      "quant": "UD-Q8_K_XL",
+      "ctx": 262144,
+      "kv": "fp8",
+      "gpu_profile": "v100-32gb",
+      "placement": "vram",
+      "kind": "stock",
+      "uncensored": false,
+      "hosted": false,
+      "vision": {
+        "supported": true,
+        "mode": "mmproj-cpu",
+        "label": "yes (CPU vision)",
+        "status": "verified"
+      }
+    },
+    "hy4f-q3k-3090-uncensored": {
+      "family": "Hy4-Flash",
+      "label": "Hy4-Flash Q3_K Uncensored · maya-hy4f, 128k, RTX 3090",
+      "short_label": "Hy4-Flash Q3_K Uncensored",
+      "base": "Tencent/Hy4-Flash (uncensored)",
+      "arch": "MoE 224B (12B active + 64B Engram)",
+      "params_b": 224,
+      "active_b": 12,
+      "engine": "maya-hy4f",
+      "engine_family": "maya",
+      "quant": "Q3_K",
+      "ctx": 131072,
+      "kv": "q8_0",
+      "gpu_profile": "rtx-3090",
+      "placement": "hybrid-ram",
+      "kind": "uncensored-tune",
+      "uncensored": true,
+      "hosted": false,
+      "vision": {
+        "supported": false,
+        "mode": "none",
+        "label": "no",
+        "status": "none"
+      }
+    }
+  },
+  "editorial": {
+    "picks": {
+      "overall": [
+        {
+          "role": "Best All-Round Daily Driver",
+          "model_id": "qwen4-35b-a3b-iq4xs-strata-3090",
+          "verdict": "Full canon sweep across T1 (105/0), T2 (57/0), T3O (14/14), T7 Labyrinth (10/10), first-ever 10/10 one-shot orrery, and fastest 40.7 s pagoda at 153-182 tok/s agent-run decode.",
+          "tradeoff": "Dropped one of three Test 4 Rust tickets (25/28) and omitted planted story anomalies on T9 (6/10); runs 2 x 1M Q8 KV slots always-warm on the V100 32 GB with RAM session parking.",
+          "run_ids": [
+            "t7-labyrinth-qwen4-35b-a3b-iq4xs-strata-3090-oc-r1"
+          ]
+        },
+        {
+          "role": "Fastest Text-Only Coder",
+          "model_id": "inkling2-mini-fitq-4p70bpw-hermes-3090",
+          "verdict": "Blazing ~180 tok/s agent-run decode on RTX 3090: Test 4 28/28 in 573 s and Test 3O 14/14 in 260 s.",
+          "tradeoff": "Text-only (no vision) and 131K context; Hermes LoRA lost Test 7 stopping discipline (5/10), whereas Stock FITQ 4.70 swept every text-only suite including 10/10 Labyrinth.",
+          "run_ids": [
+            "t3o-fitq47H-hermes-oc-r1"
+          ]
+        },
+        {
+          "role": "Best Text-Only Full Sweep",
+          "model_id": "inkling2-mini-fitq-4p70bpw-3090",
+          "verdict": "Swept every text-only suite in the lab: T1 93/0, T2 46/0, T3O 14/14, T4 28/28, T5 9/10, T6 10/10, T7 10/10, T9 8/10.",
+          "tradeoff": "Text-only (131K FP8 KV) and slower than Hermes FITQ on T3O/T4 due to heavier output token volume; T7 Labyrinth took 117 min vs Qwen4's 103 min.",
+          "run_ids": [
+            "t7-labyrinth-fitq47-stock-oc-r1",
+            "t3o-fitq47-stock-oc-r1"
+          ]
+        },
+        {
+          "role": "Previous Breadth Crown (Retired Daily)",
+          "model_id": "qfn-thinkingcap-iq4xs-med-0169-3090",
+          "verdict": "First clean 10/10 Test 7 Labyrinth (23 min), T1 261/0 tests, T2 55/0, T3O 14/14, T8 pagoda 10/10.",
+          "tradeoff": "Hybrid-RAM MoE runs 43-104 tok/s agent-run decode; retired from active daily rotation on 2026-12-04 in favor of faster 1M-context Qwen4-35B-A3B.",
+          "run_ids": [
+            "t1-cli-tcm0169b-3090-r1",
+            "t2-mcp-tcm0169b-3090-r1",
+            "t7-tcm0169b-3090-r1"
+          ]
+        }
+      ],
+      "daily_drivers": {
+        "as_of": "2026-12-04",
+        "slots": [
+          {
+            "slot": "standard (always-warm)",
+            "model_id": "qwen4-35b-a3b-iq4xs-strata-3090",
+            "gpu_profile": "v100-32gb",
+            "context_tokens": 1048576,
+            "kv": "int8",
+            "vision": true,
+            "role_summary": "Primary always-warm daily driver: 2 concurrent 1M-token slots, all 10,240 experts resident in V100 VRAM, 12 GiB anti-eviction RAM session parking pool (16 slots), CPU vision, ~146 tok/s warm short-benchmark decode.",
+            "notes": "Failover and smart-vision slot route to the matching RTX 3090 config (1M int8 KV, ~200 tok/s warm short-benchmark decode)."
+          },
+          {
+            "slot": "fast-coding",
+            "model_id": "inkling2-mini-fitq-4p70bpw-hermes-3090",
+            "gpu_profile": "rtx-3090",
+            "context_tokens": 131072,
+            "kv": "fp8",
+            "vision": false,
+            "role_summary": "High-speed text-only coding on RTX 3090 (~182 tok/s agent-run, ~198 tok/s short-benchmark)."
+          },
+          {
+            "slot": "smart-vision",
+            "model_id": "qwen4-35b-a3b-iq4xs-strata-3090",
+            "gpu_profile": "rtx-3090",
+            "context_tokens": 1048576,
+            "kv": "int8",
+            "vision": true,
+            "role_summary": "Long-context multimodal reasoning on RTX 3090 (1M int8 KV, CPU mmproj vision, ~180 tok/s agent-run)."
+          },
+          {
+            "slot": "uncensored",
+            "model_id": "inkling2-mini-unbound-v3-maya-v1183-131k-3090",
+            "gpu_profile": "rtx-3090",
+            "context_tokens": 131072,
+            "kv": "fp8",
+            "vision": true,
+            "role_summary": "Uncensored workstation slot on RTX 3090 with 131K FP8 KV and CPU vision."
+          }
+        ],
+        "note": "Dual-GPU workstation runs V100 standard (72 GiB RAM budget) and RTX 3090 lab/on-demand slots (<= 48 GiB RAM budget) simultaneously with zero disk KV spill."
+      },
+      "uncensored": [
+        {
+          "role": "Active Uncensored Daily Slot",
+          "model_id": "inkling2-mini-unbound-v3-maya-v1183-131k-3090",
+          "verdict": "Fast all-VRAM uncensored MoE with CPU vision and 10/10 voxel pagoda.",
+          "tradeoff": "Hung on unseen Test 7 Labyrinth seeds (0/10); strongest on coding/visual tasks rather than marathon algorithmic generation.",
+          "run_ids": [
+            "t6-pagoda-inkling2-mini-unbound-v3-maya-v1183-131k-3090-r1"
+          ]
+        },
+        {
+          "role": "Smartest Legacy Uncensored (Flash-Next)",
+          "model_id": "lcpp6-orcarouter-fn-uncensored",
+          "verdict": "Orcarouter fine-tune of Flash-Next: full Test 2 pass with the most tools/tests and 10/10 agentic orrery.",
+          "tradeoff": "Slow hybrid-RAM decode (7.6-19 tok/s on llama.cpp; faster on Strata 0.2.15).",
+          "run_ids": [
+            "wb-orcarouter-fn-uncensored-long-lcpp6-r2",
+            "t8-orrery-orcarouter-r1"
+          ]
+        },
+        {
+          "role": "Fastest Dense Uncensored 27B",
+          "model_id": "qwen3.8-27b-uncensored-vllm",
+          "verdict": "Two Test 2 full passes, 5/5 Test 1, and 10/10 agentic orrery and pagoda.",
+          "tradeoff": "Requires explicit thinking budget on vLLM to prevent runaway reasoning.",
+          "run_ids": [
+            "wb-qwen3.8-27b-uncensored-vllm-pp",
+            "wa-qwen3.8-27b-uncensored-vllm-pp",
+            "t8-orrery-uncvllm-r1"
+          ]
+        }
+      ],
+      "best_per_test": [
+        {
+          "suite_id": "t1",
+          "label": "Test 1 · CLI Tool",
+          "model_ids": ["qfn-thinkingcap-iq4xs-med-0169-3090", "qwen4-35b-a3b-iq4xs-strata-3090"],
+          "run_ids": ["t1-cli-tcm0169b-3090-r1"],
+          "score_display": "5/5 checks · 261/0 tests",
+          "evidence": "ThinkingCap 0.1.69 built 19 subcommands and 261 passing tests; Qwen4-35B-A3B passed 105/0 tests in 855 s at 174.6 tok/s agent-run."
+        },
+        {
+          "suite_id": "t2",
+          "label": "Test 2 · Rust MCP",
+          "model_ids": ["qwen4-35b-a3b-iq4xs-strata-3090", "qfn-thinkingcap-iq4xs-med-0169-3090", "flashnext"],
+          "run_ids": ["t2-mcp-tcm0169b-3090-r1", "wb-flashnext-sglang"],
+          "score_display": "PASS · 57/0 tests (Qwen4)",
+          "evidence": "Qwen4-35B-A3B delivered 6 tools and 57/0 tests at 174.1 tok/s; Zero-Cool-Mini FITQ 4.70 passed at 202.0 tok/s; SGLang Flash-Next built the richest legacy server (12 tools, 155 tests)."
+        },
+        {
+          "suite_id": "t3",
+          "label": "Test 3 · MCP Audit",
+          "model_ids": ["inkling2-mini-fitq-4p70bpw-hermes-3090", "qwen4-35b-a3b-iq4xs-strata-3090"],
+          "run_ids": ["t3o-fitq47H-hermes-oc-r1"],
+          "score_display": "14/14 MCP · 14/14 API (260 s)",
+          "evidence": "Hermes FITQ 4.70 aced 3O 14/14 both paths in 260 s with 0 server restarts (182.4 tok/s agent-run); Qwen4-35B-A3B matched 14/14 in 514 s at 181.8 tok/s."
+        },
+        {
+          "suite_id": "t4",
+          "label": "Test 4 · Rust Tickets",
+          "model_ids": ["inkling2-mini-fitq-4p70bpw-hermes-3090", "zero-cool-mini-fitq-4p70bpw-3090", "lcpp6-tiel-coder-35b-q4kxl"],
+          "score_display": "28/28 (3/3) in 573 s",
+          "evidence": "Hermes FITQ 4.70 swept all 28/28 hidden checks in 573 s; Zero-Cool-Mini FITQ 4.70 ran 644 s; Tiel Coder 35B holds the only 3-round 84/84 streak."
+        },
+        {
+          "suite_id": "t5",
+          "label": "Test 5 · Brass Orrery",
+          "model_ids": ["qwen4-35b-a3b-iq4xs-strata-3090", "lcpp6-tiel-coder-35b-t06"],
+          "score_display": "10/10",
+          "evidence": "Qwen4-35B-A3B scored 10/10 one-shot (8 labelled planets, exact ratios, real toothed gears, sun-locked terminator); Tiel Coder 35B also reached 10/10."
+        },
+        {
+          "suite_id": "t6",
+          "label": "Test 6 · Voxel Pagoda",
+          "model_ids": ["qwen4-35b-a3b-iq4xs-strata-3090", "zero-cool-mini-fitq-4p70bpw-3090"],
+          "score_display": "10/10 in 40.7 s",
+          "evidence": "Qwen4-35B-A3B set the fastest perfect 10/10 pagoda at 40.7 s (190.7 tok/s), followed by Zero-Cool-Mini FITQ 4.70 at 50.9 s."
+        },
+        {
+          "suite_id": "t7",
+          "label": "Test 7 · The Labyrinth",
+          "model_ids": ["qfn-thinkingcap-iq4xs-med-0169-3090", "qwen4-35b-a3b-iq4xs-strata-3090", "inkling2-mini-fitq-4p70bpw-3090"],
+          "run_ids": ["t7-tcm0169b-3090-r1", "t7-labyrinth-qwen4-35b-a3b-iq4xs-strata-3090-oc-r1", "t7-labyrinth-fitq47-stock-oc-r1"],
+          "score_display": "10/10 (23 min)",
+          "evidence": "ThinkingCap 0.1.69 finished 10/10 in 23 min (1,369 s); Qwen4-35B-A3B (103 min, 153.5 tok/s) and Stock FITQ 4.70 (117 min, 158.7 tok/s) also earned clean 10/10s."
+        },
+        {
+          "suite_id": "t8",
+          "label": "Test 8 · Agentic Visuals",
+          "model_ids": ["inkling2-mini-hermes-udq4kxl-3090", "qwen4-35b-a3b-iq4xs-strata-3090", "qwen3.8-27b-uncensored-vllm"],
+          "run_ids": ["t8-orrery-uncvllm-r1"],
+          "score_display": "10/10 pagoda (325 s) · 10/10 orrery",
+          "evidence": "Hermes UD-Q4_K_XL set the agentic pagoda speed record (10/10 in 325 s, vision on); Qwen4-35B-A3B also scored 10/10 pagoda; Uncensored 27B vLLM and Orcarouter hit 10/10 agentic orrery."
+        },
+        {
+          "suite_id": "t9",
+          "label": "Test 9 · Cyberpunk Story",
+          "model_ids": ["qfn-thinkingcap-iq4xs-looped-t2-3090"],
+          "run_ids": ["t9-story-tcap-looped-t2-3090-r1"],
+          "score_display": "10/10",
+          "evidence": "ThinkingCap looped T=2 hit 10/10 (rep6 0.0002, all six beats, clean canon and revision)."
+        }
+      ],
+      "families": [
+        {
+          "family": "Qwen4 35B-A3B",
+          "smartest": "qwen4-35b-a3b-iq4xs-strata-3090",
+          "fastest": "qwen4-35b-a3b-iq4xs-strata-3090",
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "New flagship workstation family: 1M int8 KV + CPU vision + 153-182 tok/s agent-run decode on Strata; sweeps T1, T2, T3O, T5, T6, T7, and T8 pagoda."
+        },
+        {
+          "family": "Inkling 2 Mini",
+          "smartest": "inkling2-mini-fitq-4p70bpw-3090",
+          "fastest": "inkling2-mini-fitq-4p70bpw-hermes-3090",
+          "unc_smartest": "inkling2-mini-unbound-v3-maya-v1183-131k-3090",
+          "unc_fastest": "inkling2-mini-unbound-v3-maya-v1183-131k-3090",
+          "note": "FITQ 4.70 bpw on TensorFold dominates text-only coding speed (180+ tok/s); Stock 4.70 sweeps all text suites including T7 10/10, while Maya UD-Q4_K_XL adds CPU vision and the 325 s T8 pagoda record."
+        },
+        {
+          "family": "Zero-Cool Mini",
+          "smartest": "zero-cool-mini-fitq-4p70bpw-3090",
+          "fastest": "zero-cool-mini-fitq-4p70bpw-3090",
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "312-tensor Inkling-2-Mini fine-tune: 28/28 T4 in 644 s, 202 tok/s T2 pass, 50.9 s T6 pagoda; weaker on T5/T7/T9."
+        },
+        {
+          "family": "Qwen3.8 Flash-Next",
+          "smartest": "qfn-thinkingcap-iq4xs-med-0169-3090",
+          "fastest": "strata-swift15",
+          "unc_smartest": "lcpp6-orcarouter-fn-uncensored",
+          "unc_fastest": "orcarouter-fn-uncensored-b3-512k",
+          "note": "125B MoE (6B active): ThinkingCap on Strata 0.1.69 set the 23-min T7 10/10 record; SGLang EXL3 and Strata 0.2.x remain strong hybrid-RAM references."
+        },
+        {
+          "family": "Hy4-Flash",
+          "smartest": "hy4f-q3k-3090",
+          "fastest": "hy4f-q3k-3090",
+          "unc_smartest": "hy4f-q3k-3090-uncensored",
+          "unc_fastest": "hy4f-q3k-3090-uncensored",
+          "note": "224B MoE with 64B Engram table (12B active); Q3_K fits RTX 3090 alone at 128K with 1,418 tok/s prefill and 8/10 Labyrinth under both OpenCode and Oh My Pi."
+        },
+        {
+          "family": "Qwen3.8 27B",
+          "smartest": "qwen3.8-27b-vllm",
+          "fastest": "qwen3.8-27b-vllm",
+          "unc_smartest": "qwen3.8-27b-uncensored-vllm",
+          "unc_fastest": "orcasaq2-cyber-27b",
+          "note": "Dense 27B workhorse on vLLM with MTP drafts (150k FP8 KV); uncensored AWQ checkpoint is steady and hit 10/10 on agentic orrery."
+        },
+        {
+          "family": "Tiel Coder 35B",
+          "smartest": "lcpp6-tiel-coder-35b-q4kxl",
+          "fastest": "tiel-coder-35b",
+          "unc_smartest": "cyber-tiel-coder-35b",
+          "unc_fastest": "cyber-tiel-coder-35b",
+          "note": "Only model with a 3-round 84/84 Test 4 streak; 10/10 on one-shot orrery and pagoda."
+        },
+        {
+          "family": "Gemma 4",
+          "smartest": "gemma-4-31b",
+          "fastest": "gemma-4-26b-a4b-vllm",
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "Very fast (45-210 tok/s) but thin on complex multi-file MCP tasks; needs enable_thinking."
+        },
+        {
+          "family": "Qwen3.6",
+          "smartest": "qwen3.6-27b",
+          "fastest": null,
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "Solid on Test 1, failed Test 2; superseded by Qwen3.8 and Qwen4."
+        },
+        {
+          "family": "GLM",
+          "smartest": "maya-glm-5.3-flash",
+          "fastest": null,
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "GLM-5.3-Flash on Maya passed T1/T2/T3 at ~17 tok/s; older GLM-4.x dropped."
+        },
+        {
+          "family": "Kolibri",
+          "smartest": "kolibri-1",
+          "fastest": null,
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "Thin on Test 1, partial on Test 2 (~19 tok/s)."
+        },
+        {
+          "family": "Nemotron",
+          "smartest": null,
+          "fastest": null,
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "Fast on short benchmarks (194 tok/s NVFP4 on TensorFold 1.2.7), weaker on agentic suites."
+        },
+        {
+          "family": "Other",
+          "smartest": null,
+          "fastest": null,
+          "unc_smartest": null,
+          "unc_fastest": null,
+          "note": "Devstral Small 2, Bonsai 2, LFM 2.5, Flint, Ornith, ERNIE 5.5, and experimental checkpoints."
+        }
+      ]
+    },
+    "findings_pinned": [
+      {
+        "id": "qwen4-daily-driver-2x1m",
+        "date": "2026-12-04",
+        "title": "Qwen4-35B-A3B sweeps the core canon and runs 2 x 1M Q8 KV always-warm on V100",
+        "kind": "model",
+        "summary": "Qwen4-35B-A3B (UD-IQ4_XS + Q5_1 RAM Engram on Strata 0.1.73) swept Test 1 (105/0 tests, 174.6 tok/s), Test 2 (57/0 tests, 174.1 tok/s), Test 3O (14/14, 181.8 tok/s), Test 7 Labyrinth (10/10, 153.5 tok/s), Test 8 Pagoda (10/10), first-ever 10/10 one-shot orrery, and fastest 40.7 s pagoda. Deployed on the Tesla V100 32 GB with all 10,240 experts resident in VRAM, 2 concurrent 1M-token int8 KV slots, 12 GiB anti-eviction RAM session parking (16 slots), and CPU vision at 145.8 tok/s warm short-benchmark decode (0.27 s TTFT).",
+        "settings": "--slots 2 --batch 2 --batch-mtp --kv int8 --kv-resident 65536 --prefill 8192 --no-prefill-borrow --spec 6 --spec-min-p 0.2 --ple-io ram --conversation-spill-mib 0 --conversation-cache-mib 12288 --conversation-cache-slots 16",
+        "metrics": [
+          {
+            "label": "V100 warm decode (short benchmark, single stream)",
+            "before": 81.0,
+            "after": 145.8,
+            "unit": "tok/s"
+          },
+          {
+            "label": "RTX 3090 agent-run decode (T1/T2/T3O/T7)",
+            "before": 61.5,
+            "after": 174.6,
+            "unit": "tok/s"
+          },
+          {
+            "label": "V100 prefill at 21.5k (--prefill 4096 to 8192)",
+            "before": 1960.4,
+            "after": 2474.7,
+            "unit": "tok/s"
+          },
+          {
+            "label": "One-shot voxel pagoda wall time (10/10)",
+            "before": 50.9,
+            "after": 40.7,
+            "unit": "s"
+          }
+        ],
+        "quality": "151,241-token V100 deep prefill needle HIT (59.2 s TTFT, 797 MiB free VRAM >= 512 MiB); 172,092-token RTX 3090 needle 3/3 (4,043 tok/s prefill, 172.5 tok/s decode).",
+        "caveat": "Lost one of three Test 4 tickets (25/28) and dropped planted story anomalies on Test 9 (6/10) — a minor detail-omission pattern despite dominating complex multi-hour builds.",
+        "model_ids": ["qwen4-35b-a3b-iq4xs-strata-3090"],
+        "suite_ids": ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]
+      },
+      {
+        "id": "inkling2-fitq-470-sweep",
+        "date": "2026-12-03",
+        "title": "Inkling-2-Mini FITQ 4.70 bpw sweeps every text-only suite at 160-182 tok/s agent-run",
+        "kind": "model",
+        "summary": "Fit-quantized 4.70 bpw Inkling-2-Mini on TensorFold 1.3.7 fits entirely in 24 GB VRAM at 131K FP8 KV. Stock 4.70 swept every text-only suite including a clean 10/10 Test 7 Labyrinth (158.7 tok/s agent-run); the Hermes-adapted plain8 splice cut Test 4 to 573 s (28/28) and Test 3O to 260 s (14/14, 0 server restarts, 182.4 tok/s agent-run).",
+        "settings": "TensorFold 1.3.7, FITQ 4.70 bpw, 131,072 ctx, FP8 KV, RTX 3090 300 W",
+        "metrics": [
+          {
+            "label": "Test 3O wall time (14/14 both paths, Hermes vs Stock 4.70)",
+            "before": 490.1,
+            "after": 260.0,
+            "unit": "s"
+          },
+          {
+            "label": "Test 4 wall time (28/28, FITQ 4.70 vs Maya UD-Q4_K_XL Hermes)",
+            "before": 949.5,
+            "after": 573.2,
+            "unit": "s"
+          }
+        ],
+        "quality": "Stock 4.70: T1 93/0, T2 46/0, T3O 14/14, T4 28/28, T5 9/10, T6 10/10, T7 10/10, T9 8/10. Maya UD-Q4_K_XL Hermes adds CPU vision and set the 325.1 s T8 agentic pagoda 10/10 record.",
+        "caveat": "FITQ 4.70 is text-only (no vision). Hermes LoRA improved speed on short/medium coding tasks but lost stopping discipline on Test 7 (5/10 vs stock's 10/10).",
+        "model_ids": [
+          "inkling2-mini-fitq-4p70bpw-3090",
+          "inkling2-mini-fitq-4p70bpw-hermes-3090",
+          "inkling2-mini-hermes-udq4kxl-3090"
+        ],
+        "suite_ids": ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]
+      }
+    ],
+    "timeline_additions": [
+      {
+        "date": "2026-12-03",
+        "era": "Models",
+        "title": "Inkling-2-Mini FITQ 4.70 bpw sweeps all text-only suites",
+        "what": "Stock FITQ 4.70 earned the lab's second clean 10/10 Test 7 Labyrinth; Hermes FITQ 4.70 set T3O (260 s) and T4 (573 s) speed records; Maya UD-Q4_K_XL Hermes set the T8 agentic pagoda record (10/10 in 325 s).",
+        "why": "Isolated quantization speedups from LoRA behavioral tradeoffs across identical base weights."
+      },
+      {
+        "date": "2026-12-04",
+        "era": "Daily Drivers",
+        "title": "Qwen4-35B-A3B completes canon sweep and launches as 2 x 1M V100 daily driver",
+        "what": "Swept T1, T2, T3O, T5 (first 10/10 orrery), T6 (40.7 s pagoda), T7 (10/10), and T8 pagoda; deployed always-warm on V100 with 2 x 1M Q8 KV slots and 12 GiB RAM session parking while freeing the RTX 3090 for benchmarking.",
+        "why": "Delivered >2x faster daily-driver throughput with 1M context and zero disk KV spill."
+      }
+    ]
+  }
+}
