@@ -1639,9 +1639,11 @@ def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation:
         if whole is not None:
             sp["tok_s"] = round(whole, 2)
             sp["rate_source"] = "wall-derived"
-        elif sp.get("rate_kind") != "agent-run" and tel.get("tok_s") is not None:
-            # One-shot / two-turn / short-benchmark rows are by construction isolated
-            # measurements, so the engine decode rate is their canonical rate.
+        elif sp.get("rate_kind") == "short-benchmark" and tel.get("tok_s") is not None:
+            # Only a short-benchmark probe is defined by its decode rate. One-shot rows
+            # carry the lab's own tokens/wall figure from canon, and a two-turn row with
+            # no wall clock has no whole-run rate to publish: its decode figure stays in
+            # decode_tok_s where it is labelled as decode.
             sp["tok_s"] = tel["tok_s"]
             if tel.get("rate_source"):
                 sp["rate_source"] = tel["rate_source"]

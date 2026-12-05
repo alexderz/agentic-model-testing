@@ -195,7 +195,13 @@ check(nores["speed"]["tok_s"] is None and nores["speed"]["decode_tok_s"] == 3.62
 
 oneshot = make_run("oneshot-null-rate", "t5", tok_s=None)
 sc.merge_telemetry_into_run(oneshot, {"tok_s": 106.5, "rate_source": "engine"}, DummyCuration())
-check(oneshot["speed"]["tok_s"] == 106.5, "one-shot/engine rows still use the engine rate as their canonical rate")
+check(oneshot["speed"]["tok_s"] is None and oneshot["speed"]["decode_tok_s"] == 106.5,
+      "one-shot with no canon rate publishes no rate and keeps the decode figure labelled" )
+
+probe = make_run("probe-rate", "t11", tok_s=None)
+probe["speed"]["rate_kind"] = "short-benchmark"
+sc.merge_telemetry_into_run(probe, {"tok_s": 88.0, "rate_source": "proxy"}, DummyCuration())
+check(probe["speed"]["tok_s"] == 88.0, "a short-benchmark probe may use its decode rate as the rate")
 
 print()
 if FAILED:
