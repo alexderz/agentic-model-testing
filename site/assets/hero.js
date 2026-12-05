@@ -45,7 +45,7 @@ export function renderHeroOrrery(store, mount, readout, legend, { onSelectModel 
     const r = Math.max(40, b.r1 - 4);
     defs.appendChild(svg('path', { id, d: `M ${-r} 0 A ${r} ${r} 0 0 1 ${r} 0`, fill: 'none' }));
     const text = svg('text', { class: 'band-label' });
-    const offset = i === 0 ? '25%' : '58%';
+    const offset = b.noAgent ? '25%' : '58%';
     text.appendChild(svg('textPath', { href: `#${id}`, startOffset: offset, 'text-anchor': 'middle' },
       b.noAgent ? 'no agent-run rate' : (b.label || b.family)));
     root.appendChild(text);
