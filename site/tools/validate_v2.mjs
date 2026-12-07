@@ -534,8 +534,11 @@ const worstAgent = [];
 for (const r of runs.runs) {
   const s = r.speed;
   if (!s) continue;
-  if (s.tok_s != null && s.tok_s > 5000) {
-    speedErrors.push(`${r.id}: tok_s ${s.tok_s} > 5000`);
+  if (s.tok_s != null && (s.tok_s <= 0 || s.tok_s > 5000)) {
+    speedErrors.push(`${r.id}: tok_s ${s.tok_s} outside (0, 5000]`);
+  }
+  if (s.wall_s != null && s.wall_s <= 0) {
+    speedErrors.push(`${r.id}: wall_s ${s.wall_s} <= 0`);
   }
   const hasVolumes = s.tok_s != null && s.tokens_out != null && s.wall_s != null && s.tokens_out > 0 && s.wall_s > 0;
   if (!hasVolumes) continue;
@@ -554,7 +557,7 @@ for (const r of runs.runs) {
 worstAgent.sort((a, b) => b[0] - a[0]);
 check(
   speedErrors.length === 0,
-  `agent-run tok_s reconciles with tokens_out/wall_s (<=35%) and every tok_s <= 5000${speedErrors.length ? ' — ' + speedErrors.length + ' bad: ' + speedErrors.slice(0, 5).join(' | ') : ''}`
+  `agent-run tok_s reconciles with tokens_out/wall_s (<=35%), every tok_s is in (0, 5000] and every wall_s > 0${speedErrors.length ? ' — ' + speedErrors.length + ' bad: ' + speedErrors.slice(0, 5).join(' | ') : ''}`
 );
 console.log(
   `       agent-run rows with tok_s+tokens_out+wall_s: ${agentRateRows}, within 35%: ${agentRateConsistent}` +

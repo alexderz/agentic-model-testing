@@ -1678,13 +1678,26 @@ def merge_telemetry_into_run(run: dict[str, Any], tel: dict[str, Any], curation:
 def enforce_whole_run_rates(runs: list[dict[str, Any]]) -> int:
     """Keep agent-run tok_s honest: if the published rate does not reconcile with
     tokens_out/wall_s (it is a decode/proxy measurement, not a whole-run rate), move
-    the old number to decode_tok_s and publish tokens_out/wall_s as tok_s.
+    the old number to decode_tok_s and publish tokens_out/wall_s as tok_s. A zero wall
+    clock is published as null; a non-positive rate with no derivable rate is null too.
 
     Returns the number of rows rewritten.
     """
     fixed = 0
     for r in runs:
         sp = r["speed"]
+        tok, out, wall = sp.get("tok_s"), sp.get("tokens_out"), sp.get("wall_s")
+        # A zero/negative wall clock is a missing measurement, not a duration.
+        if wall is not None and wall <= 0:
+            sp["wall_s"] = None
+            wall = None
+        # A non-positive rate is never a figure. An agent-run row with a real wall clock
+        # and token count has its rate derived below; otherwise the rate is simply
+        # absent (tokens, decode and TTFT stay).
+        if tok is not None and tok <= 0 and not (sp.get("rate_kind") == "agent-run" and out and wall):
+            sp["tok_s"] = None
+            sp["rate_source"] = None
+            fixed += 1
         if sp.get("rate_kind") != "agent-run":
             continue
         tok, out, wall = sp.get("tok_s"), sp.get("tokens_out"), sp.get("wall_s")
@@ -3046,7 +3059,7 @@ def main() -> int:
     def summarize_speeds(samples: list[dict[str, Any]]) -> dict[str, Any] | None:
         if not samples:
             return None
-        toks = [s["tok_s"] for s in samples if s.get("tok_s") is not None]
+        toks = [s["tok_s"] for s in samples if s.get("tok_s") is not None and s["tok_s"] > 0]
         ttfts = [s["ttft_s"] for s in samples if s.get("ttft_s") is not None]
         p90s = [s["ttft_p90_s"] for s in samples if s.get("ttft_p90_s") is not None]
         prefs = [s["prefill_tok_s"] for s in samples if s.get("prefill_tok_s") is not None]
