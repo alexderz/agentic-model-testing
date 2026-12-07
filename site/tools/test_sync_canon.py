@@ -117,6 +117,26 @@ sc.merge_telemetry_into_run(run, {"tok_s": 99.0, "rate_source": "engine"}, Dummy
 check(run["speed"]["tok_s"] == 12.34, "one-shot canon rate also wins over telemetry")
 
 # ---------------------------------------------------------------------------
+# A non-positive rate or wall clock is a missing measurement, not a figure.
+# ---------------------------------------------------------------------------
+print("zero-rate rows")
+run = make_run("t8-orrery-zero", "t2", tok_s=0.0, tokens=71075, wall=0.0)
+run["speed"]["decode_tok_s"] = 155.84
+sc.enforce_whole_run_rates([run])
+check(run["speed"]["tok_s"] is None and run["speed"]["wall_s"] is None,
+      f"0.0 tok/s and 0.0 s wall become null (got tok_s={run['speed']['tok_s']}, wall_s={run['speed']['wall_s']})")
+check(run["speed"]["tokens_out"] == 71075 and run["speed"]["decode_tok_s"] == 155.84,
+      "tokens_out and decode_tok_s survive the normalization")
+good = make_run("t2-good", "t2", tok_s=100.0, tokens=1000, wall=10.0)
+sc.enforce_whole_run_rates([good])
+check(good["speed"]["tok_s"] == 100.0 and good["speed"]["wall_s"] == 10.0,
+      "a real rate and wall clock are untouched")
+derived = make_run("t2-zero-with-wall", "t2", tok_s=0.0, tokens=32051, wall=271.0)
+sc.enforce_whole_run_rates([derived])
+check(derived["speed"]["tok_s"] == 118.27,
+      f"0.0 canon rate with a real wall clock derives tokens/wall (got {derived['speed']['tok_s']})")
+
+# ---------------------------------------------------------------------------
 # M2: T2 PASS veto.
 # ---------------------------------------------------------------------------
 print("M2 t2 verdicts")
