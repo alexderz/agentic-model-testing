@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Voxel Pagoda — Cherry Blossom Scene</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #acd7ea;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  canvas { display: block; }
+  .hud {
+    position: fixed;
+    left: 18px;
+    top: 18px;
+    z-index: 10;
+    color: #21313d;
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    border-radius: 16px;
+    padding: 12px 16px 11px;
+    box-shadow: 0 10px 30px rgba(31, 58, 77, 0.18);
+    pointer-events: none;
+    max-width: 285px;
+  }
+  .hud h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; font-weight: 750; }
+  .hud p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.45; color: #526775; }
+  .badge {
+    display: inline-block;
+    margin-top: 8px;
+    font-size: 11px;
+    font-weight: 650;
+    color: #8a4b63;
+    background: rgba(255, 183, 201, 0.45);
+    border-radius: 999px;
+    padding: 3px 8px;
+  }
+  @media (max-width: 600px) {
+    .hud { left: 12px; top: 12px; padding: 10px 12px; max-width: 220px; }
+    .hud h1 { font-size: 17px; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div class="hud">
+  <h1>Voxel Pagoda</h1>
+  <p>A five-story pagoda, cherry blossoms, a pond and a torii gate — built entirely from cubes.</p>
+  <span class="badge">Drag to orbit &middot; Scroll to zoom</span>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ---------------- Renderer / Scene / Camera ---------------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xacd7ea);
+scene.fog = new THREE.Fog(0xacd7ea, 95, 190);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 400);
+camera.position.set(44, 32, 58);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 15, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.75;
+controls.minDistance = 24;
+controls.maxDistance = 135;
+controls.minPolarAngle = Math.PI * 0.12;
+controls.maxPolarAngle = Math.PI * 0.54;
+
+/* ---------------- Lighting ---------------- */
+scene.add(new THREE.HemisphereLight(0xd8efff, 0x9a8a68, 0.8));
+
+const sun = new THREE.DirectionalLight(0xffe7bd, 2.6);
+sun.position.set(32, 54, 24);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -42;
+sun.shadow.camera.right = 42;
+sun.shadow.camera.top = 42;
+sun.shadow.camera.bottom = -42;
+sun.shadow.camera.near = 10;
+sun.shadow.camera.far = 140;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.35;
+scene.add(sun);
+scene.add(sun.target);
+
+const fill = new THREE.DirectionalLight(0xbcd8ff, 0.45);
+fill.position.set(-32, 22, -28);
+scene.add(fill);
+
+/* ---------------- Seeded random ---------------- */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(20240521);
+const pick = arr => arr[Math.floor(rng() * arr.length)];
+const chance = p => rng() < p;
+const randInt = (min, max) => Math.floor(rng() * (max - min + 1)) + min;
+
+/* ---------------- Cube registries ---------------- */
+const cubes = [];
+const cubeSet = new Set();
+function addCube(x, y, z, color) {
+  const key = x + ',' + y + ',' + z;
+  if (cubeSet.has(key)) return;
+  cubeSet.add(key);
+  cubes.push({ x, y, z, color });
+}
+
+const glowCubes = [];
+function addGlowCube(x, y, z, color) {
+  const key = x + ',' + y + ',' + z;
+  if (cubeSet.has(key)) return;
+  cubeSet.add(key);
+  glowCubes.push({ x, y, z, color });
+}
+
+const smallCubes = [];
+function addSmall(x, y, z, s, color) { smallCubes.push({ x, y, z, sx: s, sy: s, sz: s, color }); }
+function addSmallBox(x, y, z, sx, sy, sz, color) { smallCubes.push({ x, y, z, sx, sy, sz, color }); }
+
+function fillLayer(cx, cz, y, hw, colorOrFn) {
+  for (let dx = -hw; dx <= hw; dx++) {
+    for (let dz = -hw; dz <= hw; dz++) {
+      const c = typeof colorOrFn === 'function' ? colorOrFn(dx, dz) : colorOrFn;
+      addCube(cx + dx, y, cz + dz, c);
+    }
+  }
+}
+
+/* ---------------- Palettes ---------------- */
+const PAL = {
+  grass:    [0x74c14e, 0x74c14e, 0x7fc657, 0x6ab844, 0x86cc63],
+  dirt:     [0x8a6544, 0x7d5a3c, 0x966f4b],
+  dirtDark: [0x74563c, 0x6b4e35, 0x7f6042],
+  stone:    [0x8b9094, 0x7f858a, 0x979da0, 0x84898e],
+  stoneDark:[0x6f7478, 0x666c71, 0x777d82],
+  path:     [0xb9b09e, 0xafa696, 0xc2bba9, 0xa89f8d],
+  sand:     [0xe8d49e, 0xdfcb92, 0xf0dcab],
+  wetSand:  [0xd6bd84, 0xcbb27a],
+  water:    [0x5fb6d9, 0x6fc2df, 0x54aacd, 0x74c8e4],
+  roofEdge: [0x3d5263, 0x364b5a, 0x435a6a, 0x3a4f5f],
+  roof:     [0x2f4150, 0x334756, 0x2b3d4b, 0x364a5a],
+  roofTip:  [0x4a6376, 0x546f82, 0x465e70],
+  wall:     [0xf3e8d0, 0xefe0c4, 0xf7eed9, 0xeaddbe],
+  woodBand: [0x7a4b2e, 0x835231, 0x71452b],
+  woodDark: [0x5a3a26, 0x63402a, 0x4e3220],
+  trunk:    [0x6b4a35, 0x5f3f2c, 0x75523b],
+  pink:     [0xffb7c9, 0xffa8be, 0xffc9d6, 0xff9eb5, 0xffb7c9, 0xffd6e0, 0xffeef3],
+  green:    [0x5da34c, 0x6fb35e, 0x4c8a3f, 0x65a854],
+  pine:     [0x3f7a3d, 0x4c8a48, 0x356b34, 0x579653],
+  red:      [0xd13b2a, 0xc93324, 0xda4634, 0xc23a2a],
+  gold:     [0xd9a441, 0xe0aa4e, 0xc99635, 0xe8bc5a]
+};
+
+/* ---------------- Layout helpers ---------------- */
+const pondCx = 11, pondCz = 9, pondRx = 5, pondRz = 4;
+function pondD2(x, z) {
+  const dx = (x - pondCx) / pondRx, dz = (z - pondCz) / pondRz;
+  return dx * dx + dz * dz;
+}
+function isPath(x, z) {
+  if (Math.abs(x) <= 1 && z >= 6 && z <= 18) return true;
+  if (z === 10 && x >= 2 && x <= 6) return true;
+  return false;
+}
+function inIsland(x, z, r, cut) {
+  const ax = Math.abs(x), az = Math.abs(z);
+  return ax <= r && az <= r && ax + az <= cut;
+}
+
+/* ---------------- Floating island ---------------- */
+const islandLayers = [
+  { y: 1,  r: 18, cut: 33, kind: 'top' },
+  { y: 0,  r: 18, cut: 33, kind: 'dirt' },
+  { y: -1, r: 16, cut: 29, kind: 'dirtDark' },
+  { y: -2, r: 13, cut: 23, kind: 'stone' },
+  { y: -3, r: 9,  cut: 17, kind: 'stoneDark' },
+  { y: -4, r: 5,  cut: 11, kind: 'stoneDark' }
+];
+for (const layer of islandLayers) {
+  for (let x = -18; x <= 18; x++) {
+    for (let z = -18; z <= 18; z++) {
+      if (!inIsland(x, z, layer.r, layer.cut)) continue;
+      if (layer.kind === 'top') {
+        const d2 = pondD2(x, z);
+        if (d2 < 1.0) continue;                       // pond hollow, filled below
+        if (d2 < 1.32) { addCube(x, 1, z, pick(PAL.sand)); continue; }
+        if (isPath(x, z)) { addCube(x, 1, z, pick(PAL.path)); continue; }
+        addCube(x, 1, z, pick(PAL.grass));
+      } else if (layer.kind === 'dirt') {
+        const d2 = pondD2(x, z);
+        if (d2 < 0.72) {
+          let c = pick(PAL.water);
+          if (chance(0.035)) c = pick([0xff8c42, 0xffa25e, 0xf6f1e7]); // koi
+          addCube(x, 0, z, c);
+        } else if (d2 < 1.0) {
+          addCube(x, 0, z, pick(PAL.wetSand));
+        } else {
+          addCube(x, 0, z, pick(PAL.dirt));
+        }
+      } else {
+        addCube(x, layer.y, z, pick(PAL[layer.kind]));
+      }
+    }
+  }
+}
+// tapered underside tip + hanging rocks
+addCube(0, -5, 0, 0x666c71);
+addCube(0, -5, 1, 0x5f666c); addCube(1, -5, 0, 0x5f666c); addCube(-1, -5, 0, 0x6b7176);
+addCube(6, -4, 0, 0x666c71); addCube(-6, -4, 3, 0x666c71); addCube(3, -4, -4, 0x5f666c);
+addCube(-3, -5, 2, 0x5f666c); addCube(2, -5, -2, 0x666c71);
+
+/* ---------------- Stone platform ---------------- */
+const platCx = 0, platCz = -4, platHw = 9;
+fillLayer(platCx, platCz, 2, platHw, () => pick(PAL.stoneDark));
+fillLayer(platCx, platCz, 3, platHw, (dx, dz) => {
+  const edge = Math.abs(dx) === platHw || Math.abs(dz) === platHw;
+  return edge ? pick(PAL.stoneDark) : pick([0x9aa0a3, 0x93989b, 0xa4a8a6, 0x8f9497]);
+});
+for (let x = -2; x <= 2; x++) addCube(x, 2, 6, pick(PAL.stone)); // front step
+
+/* ---------------- Five-story pagoda ---------------- */
+const pagodaCx = 0, pagodaCz = -4;
+const stories = [
+  { hw: 6, h: 4 },
+  { hw: 5, h: 3 },
+  { hw: 4, h: 3 },
+  { hw: 3, h: 3 },
+  { hw: 2, h: 3 }
+];
+let pagodaY = 4;
+stories.forEach((story, idx) => {
+  const hw = story.hw, h = story.h;
+  const slabHw = hw + 1;
+
+  // balcony / floor slab
+  fillLayer(pagodaCx, pagodaCz, pagodaY, slabHw, (dx, dz) => {
+    const edge = Math.abs(dx) === slabHw || Math.abs(dz) === slabHw;
+    return edge ? pick(PAL.woodDark) : pick([0x6e4a32, 0x755136, 0x654228, 0x6a4630]);
+  });
+
+  // walls
+  const winLayer = h === 4 ? 2 : 1;
+  const winHalf = hw >= 4 ? 1 : 0;
+  for (let wy = pagodaY + 1; wy <= pagodaY + h; wy++) {
+    const layerIdx = wy - (pagodaY + 1);
+    for (let dx = -hw; dx <= hw; dx++) {
+      for (let dz = -hw; dz <= hw; dz++) {
+        if (Math.abs(dx) !== hw && Math.abs(dz) !== hw) continue;
+        const isCorner = Math.abs(dx) === hw && Math.abs(dz) === hw;
+        const isSouth = dz === hw, isNorth = dz === -hw, isEast = dx === hw;
+        const along = (isSouth || isNorth) ? dx : dz;
+        const wx = pagodaCx + dx, wz = pagodaCz + dz;
+
+        if (idx === 0 && isSouth && along === 0 && layerIdx <= 1) {
+          addCube(wx, wy, wz, 0x3a2618); // doorway
+          continue;
+        }
+        if (layerIdx === winLayer && !isCorner && Math.abs(along) <= winHalf) {
+          const lit = isSouth || (isEast && idx % 2 === 0);
+          if (lit) addGlowCube(wx, wy, wz, 0xffb84d);
+          else addCube(wx, wy, wz, 0x2b3644);
+          continue;
+        }
+        let col;
+        if (isCorner) col = pick(PAL.woodDark);
+        else if (layerIdx === 0 || layerIdx === h - 1) col = pick(PAL.woodBand);
+        else col = pick(PAL.wall);
+        addCube(wx, wy, wz, col);
+      }
+    }
+  }
+
+  // eave support brackets at face centres
+  const topWallY = pagodaY + h;
+  addCube(pagodaCx + hw + 1, topWallY, pagodaCz, pick(PAL.woodDark));
+  addCube(pagodaCx - hw - 1, topWallY, pagodaCz, pick(PAL.woodDark));
+  addCube(pagodaCx, topWallY, pagodaCz + hw + 1, pick(PAL.woodDark));
+  addCube(pagodaCx, topWallY, pagodaCz - hw - 1, pick(PAL.woodDark));
+
+  // stepped roof with upturned corners
+  const roofBase = pagodaY + h + 1;
+  const roofHw = hw + 2;
+  const roofLayers = 3;
+  for (let li = 0; li < roofLayers; li++) {
+    const rHw = roofHw - li;
+    const ry = roofBase + li;
+    fillLayer(pagodaCx, pagodaCz, ry, rHw, (dx, dz) => {
+      const edge = Math.abs(dx) === rHw || Math.abs(dz) === rHw;
+      return edge ? pick(PAL.roofEdge) : pick(PAL.roof);
+    });
+    if (li === 0) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cornerX = pagodaCx + sx * rHw;
+          const cornerZ = pagodaCz + sz * rHw;
+          addCube(cornerX, ry + 1, cornerZ, pick(PAL.roofTip));
+          addCube(cornerX + sx, ry + 1, cornerZ, pick(PAL.roofEdge));
+          addCube(cornerX, ry + 1, cornerZ + sz, pick(PAL.roofEdge));
+          addCube(cornerX + sx, ry + 1, cornerZ + sz, pick(PAL.roofTip));
+          addCube(cornerX + sx, ry + 2, cornerZ + sz, 0x5d7a8f); // upturned tip
+        }
+      }
+    }
+  }
+  pagodaY = roofBase + roofLayers;
+});
+
+// golden spire (sorin)
+const spireY = pagodaY;
+fillLayer(pagodaCx, pagodaCz, spireY, 1, (dx, dz) => (dx === 0 && dz === 0) ? 0x8a6d35 : pick(PAL.gold));
+addCube(pagodaCx, spireY + 1, pagodaCz, pick(PAL.gold));
+function spireRing(y, radius, color) {
+  addCube(pagodaCx, y, pagodaCz, color);
+  for (let d = 1; d <= radius; d++) {
+    addCube(pagodaCx + d, y, pagodaCz, color);
+    addCube(pagodaCx - d, y, pagodaCz, color);
+    addCube(pagodaCx, y, pagodaCz + d, color);
+    addCube(pagodaCx, y, pagodaCz - d, color);
+  }
+}
+spireRing(spireY + 2, 1, 0xe0aa4e);
+addCube(pagodaCx, spireY + 3, pagodaCz, pick(PAL.gold));
+spireRing(spireY + 4, 2, 0xe0aa4e);
+addCube(pagodaCx, spireY + 5, pagodaCz, pick(PAL.gold));
+spireRing(spireY + 6, 1, 0xe8bc5a);
+addCube(pagodaCx, spireY + 7, pagodaCz, 0xf0c96a);
+addSmall(pagodaCx, spireY + 7.78, pagodaCz, 0.55, 0xf5d67a);
+
+/* ---------------- Red torii gate ---------------- */
+const toriiZ = 14;
+for (const sx of [-4, 4]) {
+  addCube(sx, 2, toriiZ, 0x6f7478);
+  for (let y = 3; y <= 9; y++) addCube(sx, y, toriiZ, pick(PAL.red));
+}
+for (let x = -5; x <= 5; x++) {
+  addCube(x, 6, toriiZ, pick(PAL.red)); // lower tie beam
+  addCube(x, 8, toriiZ, pick(PAL.red)); // shimaki
+}
+addCube(0, 9, toriiZ, 0xb93224);        // centre strut
+for (let x = -6; x <= 6; x++) addCube(x, 10, toriiZ, 0xb93224); // kasagi
+for (let x = -5; x <= 5; x++) addCube(x, 11, toriiZ, 0x2f3336); // black cap
+for (const sx of [-1, 1]) {             // upturned ends
+  addCube(sx * 6, 11, toriiZ, 0xb93224);
+  addCube(sx * 7, 10, toriiZ, 0xb93224);
+  addCube(sx * 7, 11, toriiZ, 0x2f3336);
+  addCube(sx * 8, 11, toriiZ, 0xb93224);
+}
+for (let x = -2; x <= 2; x++) addSmall(x, 7.35, toriiZ, 0.42, 0xd9c9a3); // sacred rope
+addSmall(0, 6.95, toriiZ, 0.38, 0xf3ead2);
+addSmall(-1, 7.0, toriiZ, 0.3, 0xf3ead2);
+addSmall(1, 7.0, toriiZ, 0.3, 0xf3ead2);
+
+/* ---------------- Cherry blossom trees ---------------- */
+const treePositions = [
+  { x: -12, z: -7,  trunkH: 5, r: 3.1 },
+  { x: 12,  z: -9,  trunkH: 6, r: 3.3 },
+  { x: -13, z: 9,   trunkH: 5, r: 2.9 },
+  { x: 15,  z: 3,   trunkH: 5, r: 2.7 },
+  { x: -8,  z: 14,  trunkH: 4, r: 2.3 },
+  { x: -12, z: -14, trunkH: 5, r: 2.7 }
+];
+const canopyCenters = [];
+
+function makeCherryTree(x, z, trunkH, canopyR) {
+  for (let y = 2; y < 2 + trunkH; y++) addCube(x, y, z, pick(PAL.trunk));
+  const topY = 1 + trunkH;
+
+  const branchDirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+  for (const [bx, bz] of branchDirs) {
+    addCube(x + bx, topY + 1, z + bz, pick(PAL.trunk));
+    if (chance(0.55)) addCube(x + bx * 2, topY + 2, z + bz * 2, pick(PAL.trunk));
+  }
+
+  const blobs = [
+    [0, 3, 0, canopyR],
+    [-2, 2, 0, canopyR * 0.78],
+    [2, 2, 0, canopyR * 0.78],
+    [0, 2, -2, canopyR * 0.78],
+    [0, 2, 2, canopyR * 0.78],
+    [-1, 4, -1, canopyR * 0.7],
+    [1, 4, 1, canopyR * 0.7]
+  ];
+  for (const [ox, oy, oz, br] of blobs) {
+    const cx = x + ox, cy = topY + oy, cz = z + oz;
+    canopyCenters.push({ x: cx, y: cy, z: cz });
+    const R = Math.ceil(br);
+    for (let dx = -R; dx <= R; dx++) {
+      for (let dy = -R; dy <= R; dy++) {
+        for (let dz = -R; dz <= R; dz++) {
+          const dist = Math.sqrt(dx * dx + (dy * 1.35) * (dy * 1.35) + dz * dz);
+          if (dist <= br + (rng() - 0.5) * 1.1) {
+            addCube(cx + dx, cy + dy, cz + dz, pick(PAL.pink));
+          }
+        }
+      }
+    }
+  }
+
+  // fallen petals under the tree
+  for (let i = 0; i < 16; i++) {
+    const px = x + randInt(-Math.ceil(canopyR) - 2, Math.ceil(canopyR) + 2);
+    const pz = z + randInt(-Math.ceil(canopyR) - 2, Math.ceil(canopyR) + 2);
+    if (!inIsland(px, pz, 18, 33)) continue;
+    if (Math.abs(px) <= platHw && pz >= platCz - platHw && pz <= platCz + platHw) continue;
+    if (pondD2(px, pz) < 1.35) continue;
+    if (isPath(px, pz)) continue;
+    addSmall(px, 1.68, pz, 0.32, pick(PAL.pink));
+  }
+}
+treePositions.forEach(t => makeCherryTree(t.x, t.z, t.trunkH, t.r));
+
+/* ---------------- Pine tree (contrast) ---------------- */
+function makePine(x, z) {
+  const trunkH = 6;
+  for (let y = 2; y < 2 + trunkH; y++) addCube(x, y, z, pick(PAL.trunk));
+  const topY = 1 + trunkH;
+  const layers = [
+    { dy: 1, r: 3 }, { dy: 2, r: 2 }, { dy: 3, r: 2 }, { dy: 4, r: 1 }, { dy: 5, r: 1 }
+  ];
+  for (const L of layers) {
+    const y = topY + L.dy;
+    for (let dx = -L.r; dx <= L.r; dx++) {
+      for (let dz = -L.r; dz <= L.r; dz++) {
+        if (Math.abs(dx) + Math.abs(dz) > L.r + (chance(0.2) ? 1 : 0)) continue;
+        addCube(x + dx, y, z + dz, pick(PAL.pine));
+      }
+    }
+  }
+  addCube(x, topY + 6, z, pick(PAL.pine));
+}
+makePine(14, -14);
+
+/* ---------------- Bushes, rocks, lanterns ---------------- */
+function makeBush(x, z, r) {
+  r = r || 1;
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dy = 0; dy <= r; dy++) {
+        const dist = Math.sqrt(dx * dx + dz * dz + dy * dy * 1.5);
+        if (dist <= r + 0.4) addCube(x + dx, 2 + dy, z + dz, pick(PAL.green));
+      }
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    const dx = randInt(-r, r), dz = randInt(-r, r);
+    const key = (x + dx) + ',' + (2 + r) + ',' + (z + dz);
+    if (cubeSet.has(key)) {
+      addSmall(x + dx, 2 + r + 0.62, z + dz, 0.3, pick([0xff9eb5, 0xffb7c9, 0xffffff]));
+    }
+  }
+}
+makeBush(-11, -1, 1); makeBush(11, -5, 1); makeBush(-6, 8, 1); makeBush(7, 16, 1);
+makeBush(-15, -2, 1); makeBush(16, -6, 1); makeBush(-4, -15, 1); makeBush(5, -15, 1);
+makeBush(-16, 12, 1);
+
+function makeRock(x, z, baseY) {
+  baseY = baseY || 2;
+  addCube(x, baseY, z, pick(PAL.stone));
+  addCube(x + 1, baseY, z, pick(PAL.stoneDark));
+  addCube(x, baseY, z + 1, pick(PAL.stoneDark));
+  addCube(x + 1, baseY, z + 1, pick(PAL.stone));
+  addCube(x, baseY + 1, z, pick(PAL.stone));
+  if (chance(0.6)) addCube(x + 1, baseY + 1, z + 1, pick(PAL.stoneDark));
+}
+makeRock(6, 5); makeRock(15, 10); makeRock(9, 14); makeRock(-15, 4); makeRock(-5, -16);
+makeRock(-8, -12, 4);
+
+function makeLantern(x, z, baseY) {
+  addCube(x, baseY, z, 0x8b9094);
+  addCube(x + 1, baseY, z, 0x7f858a);
+  addCube(x - 1, baseY, z, 0x7f858a);
+  addCube(x, baseY, z + 1, 0x7f858a);
+  addCube(x, baseY, z - 1, 0x7f858a);
+  addCube(x, baseY + 1, z, 0x9aa0a3);
+  addGlowCube(x, baseY + 2, z, 0xffc36b);
+  fillLayer(x, z, baseY + 3, 1, () => pick([0x5f666c, 0x666e74, 0x596066]));
+  addSmall(x, baseY + 3.78, z, 0.5, 0x9aa0a3);
+}
+makeLantern(-3, 10, 2); makeLantern(3, 10, 2);
+makeLantern(-3, 16, 2); makeLantern(3, 16, 2);
+makeLantern(-8, 4, 4);  makeLantern(8, 4, 4);
+makeLantern(16, 13, 2);
+
+/* ---------------- Pond details ---------------- */
+const lilyPads = [[10, 8], [12, 10], [13, 8], [9, 11]];
+for (const [lx, lz] of lilyPads) {
+  addSmallBox(lx, 0.62, lz, 0.95, 0.18, 0.95, pick([0x4e9a51, 0x5da34c, 0x3f8a44]));
+}
+addSmall(10, 0.92, 8, 0.36, 0xff9eb5);
+addSmall(12, 0.9, 10, 0.3, 0xffffff);
+addSmallBox(8, 0.66, 9, 0.85, 0.3, 0.85, 0x9aa0a3);   // stepping stones
+addSmallBox(11, 0.66, 9, 0.85, 0.3, 0.85, 0x8b9094);
+
+function makeReeds(x, z) {
+  for (let i = 0; i < 3; i++) {
+    const ox = randInt(-1, 1), oz = randInt(-1, 1);
+    addSmall(x + ox, 1.65, z + oz, 0.3, 0x4c8a3f);
+    addSmall(x + ox, 1.94, z + oz, 0.28, 0x5da34c);
+    addSmall(x + ox, 2.22, z + oz, 0.26, 0x6fb35e);
+    addSmall(x + ox, 2.5, z + oz, 0.22, 0x8a6544);
+  }
+}
+makeReeds(6, 9); makeReeds(16, 9); makeReeds(11, 13);
+
+/* ---------------- Grass tufts & flowers ---------------- */
+for (let i = 0; i < 260; i++) {
+  const x = randInt(-17, 17), z = randInt(-17, 18);
+  if (!inIsland(x, z, 18, 33)) continue;
+  if (Math.abs(x) <= platHw && z >= platCz - platHw && z <= platCz + platHw) continue;
+  if (pondD2(x, z) < 1.35) continue;
+  if (isPath(x, z)) continue;
+  let nearTree = false;
+  for (const t of treePositions) {
+    if (Math.hypot(x - t.x, z - t.z) < t.r + 1.5) { nearTree = true; break; }
+  }
+  if (nearTree) continue;
+  const roll = rng();
+  if (roll < 0.6) addSmall(x, 1.68, z, 0.38, pick(PAL.green));
+  else if (roll < 0.9) addSmall(x, 1.66, z, 0.32, pick([0xffb7c9, 0xffffff, 0xffd166, 0xff9eb5]));
+  else addSmall(x, 1.65, z, 0.3, pick(PAL.stone));
+}
+
+/* ---------------- Build instanced meshes ---------------- */
+function buildInstanced(list, material, castShadow, receiveShadow) {
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mesh = new THREE.InstancedMesh(geo, material, Math.max(list.length, 1));
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  const col = new THREE.Color();
+  list.forEach((c, i) => {
+    p.set(c.x, c.y, c.z);
+    s.set(
+      c.sx !== undefined ? c.sx : 1,
+      c.sy !== undefined ? c.sy : (c.sx !== undefined ? c.sx : 1),
+      c.sz !== undefined ? c.sz : (c.sx !== undefined ? c.sx : 1)
+    );
+    m.compose(p, q, s);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, col.setHex(c.color));
+  });
+  if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = receiveShadow;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+const mainMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02 });
+scene.add(buildInstanced(cubes, mainMat, true, true));
+scene.add(buildInstanced(smallCubes, mainMat, true, true));
+
+const glowMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  emissive: 0xff9a2e,
+  emissiveIntensity: 1.6,
+  roughness: 0.35,
+  metalness: 0
+});
+scene.add(buildInstanced(glowCubes, glowMat, true, true));
+
+/* ---------------- Voxel clouds ---------------- */
+const clouds = [];
+const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
+function makeCloud(x, y, z, scale) {
+  const list = [];
+  const seen = new Set();
+  const blobs = [[0, 0, 0, 3], [-3, 0, 0, 2], [3, 0, 0, 2], [0, 0, 2, 2], [-1, 1, -1, 2], [2, 1, 0, 2]];
+  for (const [bx, by, bz, r] of blobs) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -r; dz <= r; dz++) {
+          const dist = Math.sqrt(dx * dx + (dy * 1.6) * (dy * 1.6) + dz * dz);
+          if (dist <= r + 0.3) {
+            const wx = bx + dx, wy = by + dy, wz = bz + dz;
+            const key = wx + ',' + wy + ',' + wz;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            list.push({ x: wx, y: wy, z: wz, color: 0xffffff });
+          }
+        }
+      }
+    }
+  }
+  const mesh = buildInstanced(list, cloudMat, false, false);
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.scale.setScalar(scale);
+  group.add(mesh);
+  scene.add(group);
+  clouds.push({ group, speed: 0.4 + Math.random() * 0.6 });
+}
+makeCloud(-32, 37, -28, 1.7);
+makeCloud(26, 40, -36, 2.0);
+makeCloud(-16, 38, 32, 1.4);
+makeCloud(36, 34, 22, 1.2);
+makeCloud(2, 43, -48, 2.2);
+
+/* ---------------- Drifting blossom petals ---------------- */
+const PETAL_COUNT = 70;
+const petalGeo = new THREE.BoxGeometry(0.38, 0.1, 0.38);
+const petalMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0 });
+const petals = new THREE.InstancedMesh(petalGeo, petalMat, PETAL_COUNT);
+petals.frustumCulled = false;
+petals.castShadow = false;
+petals.receiveShadow = false;
+scene.add(petals);
+
+const petalData = [];
+function respawnPetal(p, scatter) {
+  const c = canopyCenters[Math.floor(Math.random() * canopyCenters.length)] || { x: 0, y: 12, z: 0 };
+  p.x = c.x + (Math.random() - 0.5) * 7;
+  p.z = c.z + (Math.random() - 0.5) * 7;
+  p.y = scatter ? 2 + Math.random() * Math.max(4, c.y) : c.y + Math.random() * 3.5;
+  p.fall = 1.1 + Math.random() * 1.3;
+  p.phase = Math.random() * Math.PI * 2;
+  p.rx = Math.random() * Math.PI;
+  p.ry = Math.random() * Math.PI;
+  p.rz = Math.random() * Math.PI;
+  p.sx = (Math.random() - 0.5) * 3;
+  p.sy = (Math.random() - 0.5) * 3;
+  p.sz = (Math.random() - 0.5) * 3;
+}
+for (let i = 0; i < PETAL_COUNT; i++) {
+  const p = {};
+  respawnPetal(p, true);
+  petalData.push(p);
+  petals.setColorAt(i, new THREE.Color(pick(PAL.pink)));
+}
+if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+
+const petalDummy = new THREE.Object3D();
+function updatePetals(dt, t) {
+  for (let i = 0; i < PETAL_COUNT; i++) {
+    const p = petalData[i];
+    p.y -= p.fall * dt;
+    p.x += (Math.sin(t * 1.4 + p.phase) * 0.9 + 0.55) * dt;
+    p.z += Math.cos(t * 1.1 + p.phase) * 0.7 * dt;
+    p.rx += p.sx * dt;
+    p.ry += p.sy * dt;
+    p.rz += p.sz * dt;
+
+    let groundY = 2;
+    if (Math.abs(p.x) <= platHw && p.z >= platCz - platHw && p.z <= platCz + platHw) groundY = 4;
+    else if (pondD2(p.x, p.z) < 1) groundY = 0.9;
+    if (p.y < groundY) respawnPetal(p, false);
+
+    petalDummy.position.set(p.x, p.y, p.z);
+    petalDummy.rotation.set(p.rx, p.ry, p.rz);
+    petalDummy.scale.set(1, 1, 1);
+    petalDummy.updateMatrix();
+    petals.setMatrixAt(i, petalDummy.matrix);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+}
+
+/* ---------------- Resize & animation loop ---------------- */
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  controls.update();
+  updatePetals(dt, t);
+
+  for (const c of clouds) {
+    c.group.position.x += c.speed * dt;
+    if (c.group.position.x > 58) c.group.position.x = -58;
+  }
+
+  glowMat.emissiveIntensity = 1.55 + Math.sin(t * 2.6) * 0.12 + Math.sin(t * 7.1) * 0.05;
+
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
