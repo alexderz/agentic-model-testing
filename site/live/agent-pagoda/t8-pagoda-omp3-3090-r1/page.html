@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Japanese Pagoda</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: #cfe4ef; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe4ef);
+scene.fog = new THREE.Fog(0xcfe4ef, 55, 110);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 300);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(20240612);
+
+function box(parent, x, y, z, w, h, d, color, opts = {}) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshLambertMaterial({ color });
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = opts.cast !== false;
+  m.receiveShadow = opts.receive !== false;
+  if (opts.ry) m.rotation.y = opts.ry;
+  if (opts.rx) m.rotation.x = opts.rx;
+  if (opts.rz) m.rotation.z = opts.rz;
+  parent.add(m);
+  return m;
+}
+
+// ---------- lights ----------
+const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x6a8a5a, 0.85);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff2dd, 1.9);
+sun.position.set(24, 34, 14);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -32;
+sun.shadow.camera.right = 32;
+sun.shadow.camera.top = 32;
+sun.shadow.camera.bottom = -32;
+sun.shadow.camera.near = 5;
+sun.shadow.camera.far = 90;
+sun.shadow.bias = -0.0006;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xbcd6ff, 0.35);
+fill.position.set(-18, 12, -20);
+scene.add(fill);
+
+// ---------- ground ----------
+const ground = box(scene, 0, -1, 0, 90, 2, 90, 0x6fae4e, { cast: false });
+
+// scattered bushes / rocks
+for (let i = 0; i < 14; i++) {
+  const a = rand() * Math.PI * 2;
+  const r = 14 + rand() * 22;
+  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  if (Math.abs(x) < 10 && Math.abs(z) < 10) continue;
+  const s = 0.8 + rand() * 1.4;
+  if (rand() < 0.6) {
+    box(scene, x, s * 0.4, z, s, s * 0.8, s, 0x4e8f3e);
+    box(scene, x + s * 0.5, s * 0.3, z + s * 0.3, s * 0.6, s * 0.6, s * 0.6, 0x5da34a);
+  } else {
+    box(scene, x, s * 0.3, z, s, s * 0.6, s * 0.8, 0x9aa0a6);
+  }
+}
+
+// ---------- stone platform ----------
+const platform = new THREE.Group();
+scene.add(platform);
+box(platform, 0, 0.5, 0, 18, 1, 18, 0x8d8d94);
+box(platform, 0, 1.5, 0, 15, 1, 15, 0x9b9ba2);
+box(platform, 0, 2.5, 0, 12, 1, 12, 0xa8a8af);
+// platform edge stones
+for (let i = -3; i <= 3; i++) {
+  box(platform, i * 2.4, 0.55, 9.05, 1.4, 0.9, 0.35, 0x7b7b82);
+  box(platform, i * 2.4, 0.55, -9.05, 1.4, 0.9, 0.35, 0x7b7b82);
+  box(platform, 9.05, 0.55, i * 2.4, 0.35, 0.9, 1.4, 0x7b7b82);
+  box(platform, -9.05, 0.55, i * 2.4, 0.35, 0.9, 1.4, 0x7b7b82);
+}
+
+// ---------- pagoda ----------
+const pagoda = new THREE.Group();
+pagoda.position.y = 3;
+scene.add(pagoda);
+
+const wood = 0x8a5a3b;
+const woodDark = 0x6e452c;
+const roof = 0x333d4d;
+const gold = 0xe8c15a;
+
+const stories = 5;
+const baseY = 0;
+let y = baseY;
+const storyHeights = [];
+for (let i = 0; i < stories; i++) {
+  const bodySize = 8.2 - i * 1.15;
+  const bodyH = 1.7;
+  const roofH = 0.5;
+  const roofY = y + bodyH + roofH / 2;
+
+  // body
+  box(pagoda, 0, y + bodyH / 2, 0, bodySize, bodyH, bodySize, i % 2 ? wood : 0x94603d);
+  // corner posts
+  const c = bodySize / 2 - 0.15;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    box(pagoda, sx * c, y + bodyH / 2, sz * c, 0.35, bodyH + 0.1, 0.35, woodDark);
+  }
+  // windows on 4 faces
+  for (let f = 0; f < 4; f++) {
+    const a = f * Math.PI / 2;
+    const wx = Math.sin(a) * (bodySize / 2 + 0.06);
+    const wz = Math.cos(a) * (bodySize / 2 + 0.06);
+    const win = box(pagoda, wx, y + bodyH * 0.55, wz, 1.0, 0.85, 0.12, 0x2e2a26);
+    win.rotation.y = a;
+  }
+  // door on bottom story front
+  if (i === 0) {
+    const door = box(pagoda, 0, y + 0.85, bodySize / 2 + 0.08, 1.5, 1.6, 0.14, 0x3a2e22);
+    door.rotation.y = 0;
+  }
+  // roof slab
+  const roofSize = bodySize + 2.4;
+  box(pagoda, 0, roofY, 0, roofSize, roofH, roofSize, roof);
+  // upturned eaves: raised corner blocks + edge mid blocks
+  const rc = roofSize / 2 - 0.45;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    box(pagoda, sx * rc, roofY + 0.55, sz * rc, 0.9, 0.75, 0.9, roof);
+  }
+  for (const f of [0, 1, 2, 3]) {
+    const a = f * Math.PI / 2 + Math.PI / 4; // diagonals handled above; edge mids:
+  }
+  const em = roofSize / 2 - 0.45;
+  box(pagoda, 0, roofY + 0.45, em, 1.0, 0.6, 0.9, roof);
+  box(pagoda, 0, roofY + 0.45, -em, 1.0, 0.6, 0.9, roof);
+  box(pagoda, em, roofY + 0.45, 0, 0.9, 0.6, 1.0, roof);
+  box(pagoda, -em, roofY + 0.45, 0, 0.9, 0.6, 1.0, roof);
+  // roof trim line
+  box(pagoda, 0, roofY - roofH / 2 - 0.06, 0, roofSize + 0.25, 0.14, roofSize + 0.25, 0x232a36);
+
+  storyHeights.push({ bodySize, roofY });
+  y += bodyH + roofH + 0.25;
+}
+
+// spire
+const topRoofY = y - 0.25 + 0.25;
+let sy = y + 0.1;
+const spireSteps = [1.5, 1.1, 0.8, 0.55];
+for (let i = 0; i < spireSteps.length; i++) {
+  const s = spireSteps[i];
+  box(pagoda, 0, sy + 0.3, 0, s, 0.6, s, i % 2 ? gold : 0xd9a83e);
+  sy += 0.55;
+}
+box(pagoda, 0, sy + 0.35, 0, 0.35, 1.1, 0.35, gold);
+box(pagoda, 0, sy + 1.0, 0, 0.55, 0.3, 0.55, gold);
+
+// ---------- cherry trees ----------
+function cherryTree(x, z, scale = 1) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  scene.add(g);
+  const trunkH = 2.4 * scale;
+  box(g, 0, trunkH / 2, 0, 0.7 * scale, trunkH, 0.7 * scale, 0x6b4a2f);
+  box(g, 0.35 * scale, trunkH + 0.3 * scale, 0.1 * scale, 0.5 * scale, 0.9 * scale, 0.5 * scale, 0x6b4a2f);
+  const pinks = [0xf7c8d8, 0xf2a9c4, 0xffd9e6, 0xefa0bd];
+  const cy = trunkH + 1.1 * scale;
+  box(g, 0, cy, 0, 2.6 * scale, 1.6 * scale, 2.6 * scale, 0xf7c8d8);
+  box(g, 0.9 * scale, cy + 0.9 * scale, 0.4 * scale, 1.4 * scale, 1.1 * scale, 1.3 * scale, 0xffd9e6);
+  box(g, -0.9 * scale, cy + 0.7 * scale, -0.5 * scale, 1.2 * scale, 1.0 * scale, 1.2 * scale, 0xf2a9c4);
+  box(g, 0.2 * scale, cy + 1.5 * scale, -0.2 * scale, 1.1 * scale, 0.9 * scale, 1.1 * scale, 0xffd9e6);
+  // scattered foliage cubes
+  for (let i = 0; i < 10; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 1.2 * scale + rand() * 1.1 * scale;
+    const px = Math.cos(a) * r;
+    const pz = Math.sin(a) * r;
+    const py = cy - 0.6 * scale + rand() * 2.0 * scale;
+    const s = (0.45 + rand() * 0.5) * scale;
+    box(g, px, py, pz, s, s, s, pinks[Math.floor(rand() * pinks.length)]);
+  }
+}
+cherryTree(-11, -6, 1.15);
+cherryTree(11.5, -7.5, 1.0);
+cherryTree(-12.5, 6.5, 0.9);
+cherryTree(12.5, 6.0, 1.25);
+
+// ---------- pond ----------
+const pond = new THREE.Group();
+pond.position.set(-9.5, 0, 10.5);
+scene.add(pond);
+box(pond, 0, 0.12, 0, 6.5, 0.35, 4.5, 0x4f9fd0, { cast: false });
+box(pond, -1.4, 0.32, -0.9, 1.6, 0.1, 0.9, 0x7cc0e8, { cast: false });
+box(pond, 1.5, 0.32, 0.9, 1.3, 0.1, 0.8, 0x7cc0e8, { cast: false });
+box(pond, 0.3, 0.32, -1.2, 0.9, 0.1, 0.6, 0x9ad0ee, { cast: false });
+box(pond, -1.8, 0.38, 1.1, 0.9, 0.12, 0.9, 0x3f7f3a, { cast: false });
+box(pond, 1.9, 0.38, -0.7, 0.7, 0.12, 0.7, 0x4e8f3e, { cast: false });
+// pond rim stones
+for (let i = 0; i < 10; i++) {
+  const a = (i / 10) * Math.PI * 2;
+  const rx = Math.cos(a) * 3.5, rz = Math.sin(a) * 2.5;
+  box(pond, rx, 0.28, rz, 0.7, 0.5, 0.7, 0x8d8d94);
+}
+
+// ---------- torii gate ----------
+const torii = new THREE.Group();
+torii.position.set(10.5, 0, 9.5);
+torii.rotation.y = -0.6;
+torii.scale.setScalar(0.8);
+scene.add(torii);
+const red = 0xd23c2a;
+const redDark = 0xa82e20;
+box(torii, -2.1, 2.1, 0, 0.75, 4.2, 0.75, red);
+box(torii, 2.1, 2.1, 0, 0.75, 4.2, 0.75, red);
+box(torii, -2.1, 0.35, 0, 1.0, 0.7, 1.0, redDark);
+box(torii, 2.1, 0.35, 0, 1.0, 0.7, 1.0, redDark);
+box(torii, 0, 4.35, 0, 5.9, 0.55, 0.95, red);
+box(torii, -2.75, 4.75, 0, 0.55, 0.45, 0.95, red);
+box(torii, 2.75, 4.75, 0, 0.55, 0.45, 0.95, red);
+box(torii, 0, 3.35, 0, 4.4, 0.4, 0.6, red);
+box(torii, 0, 3.9, 0, 0.5, 0.6, 0.5, redDark);
+
+// ---------- path ----------
+const pathColor = 0xcbb98a;
+for (let i = 0; i < 6; i++) {
+  const t = i / 5;
+  const x = 7.5 - t * 6.5;
+  const z = 10.5 - t * 8.0;
+  box(scene, x, 0.08, z, 1.3, 0.16, 1.1, pathColor, { cast: false });
+}
+
+// ---------- clouds ----------
+const clouds = [];
+for (let i = 0; i < 4; i++) {
+  const g = new THREE.Group();
+  const n = 3 + Math.floor(rand() * 3);
+  for (let j = 0; j < n; j++) {
+    const s = 1.6 + rand() * 2.2;
+    box(g, j * 1.9 - n, rand() * 0.5, rand() * 1.2 - 0.6, s, 1.1, 1.6 + rand() * 1.4, 0xffffff, { cast: false, receive: false });
+  }
+  g.position.set(-30 + rand() * 60, 22 + rand() * 8, -30 + rand() * 60);
+  scene.add(g);
+  clouds.push({ g, speed: 0.3 + rand() * 0.4 });
+}
+
+// ---------- petals ----------
+const petals = [];
+const petalGeo = new THREE.BoxGeometry(0.32, 0.08, 0.32);
+const petalMat = new THREE.MeshBasicMaterial({ color: 0xffd3e0 });
+const petalMat2 = new THREE.MeshBasicMaterial({ color: 0xffb9cf });
+for (let i = 0; i < 26; i++) {
+  const m = new THREE.Mesh(petalGeo, rand() < 0.5 ? petalMat : petalMat2);
+  m.castShadow = true;
+  const p = {
+    m,
+    x: (rand() - 0.5) * 34,
+    z: (rand() - 0.5) * 34,
+    y: rand() * 22 + 2,
+    speed: 1.0 + rand() * 0.9,
+    phase: rand() * Math.PI * 2,
+    spin: 1 + rand() * 2,
+    sway: 0.6 + rand() * 0.9
+  };
+  m.position.set(p.x, p.y, p.z);
+  scene.add(m);
+  petals.push(p);
+}
+
+// ---------- animation ----------
+const clock = new THREE.Clock();
+const lookTarget = new THREE.Vector3(0, 6.5, 0);
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  const angle = t * 0.14;
+  const radius = 30;
+  camera.position.set(Math.sin(angle) * radius, 13.5 + Math.sin(t * 0.3) * 1.2, Math.cos(angle) * radius);
+  camera.lookAt(lookTarget);
+
+  for (const p of petals) {
+    p.y -= p.speed * dt;
+    p.x += Math.sin(t * 1.6 + p.phase) * p.sway * dt;
+    p.z += Math.cos(t * 1.2 + p.phase) * p.sway * 0.6 * dt;
+    p.m.position.set(p.x, p.y, p.z);
+    p.m.rotation.x += p.spin * dt;
+    p.m.rotation.y += p.spin * 0.7 * dt;
+    if (p.y < 0.15) {
+      p.y = 18 + rand() * 6;
+      p.x = (rand() - 0.5) * 34;
+      p.z = (rand() - 0.5) * 34;
+    }
+  }
+
+  for (const c of clouds) {
+    c.g.position.x += c.speed * dt;
+    if (c.g.position.x > 45) c.g.position.x = -45;
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
