@@ -95,6 +95,15 @@ check(own.get("tok_s") == 41.2, "explicit 'over the run' rate is accepted")
 dec = sc.parse_note_rates("decode 150.5 tok/s with a slow first token")
 check(dec.get("decode_tok_s") == 150.5 and dec.get("tok_s") is None,
       "explicit decode rate lands in decode_tok_s only")
+# A comma before the word "context" is prose, not a number: this crashed the 23:00 and
+# 07:00 refreshes on 2026-12-12/13 ("identical weights, context, memory and slots").
+prose_ctx = sc.parse_note_rates("identical weights, context, memory, no LoRA")
+check(prose_ctx.get("ctx") is None, f"prose ', context' yields no ctx (got {prose_ctx})")
+ctx_ok = sc.parse_note_rates("served at 262,144 ctx with q8 KV")
+check(ctx_ok.get("ctx") == 262144, f"a real comma-grouped ctx parses (got {ctx_ok})")
+ctx_k = sc.parse_note_rates("100K context, 8-bit KV")
+check(ctx_k.get("ctx") is None and sc.parse_note_rates("32768 context").get("ctx") == 32768,
+      "bare-number context still parses when it is a number")
 
 # ---------------------------------------------------------------------------
 # B1: canon whole-run tok_s wins; telemetry decode never replaces it.

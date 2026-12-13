@@ -1518,7 +1518,9 @@ def parse_note_rates(note: str | None) -> dict[str, Any]:
         m_wall = re.search(r"\b([\d,]+(?:\.\d+)?)\s*s\s+at\s+\d", note)
     if m_wall:
         out["wall_s"] = float(m_wall.group(1).replace(",", ""))
-    m_ctx = re.search(r"([\d,]+)\s*(?:served\s+)?(?:context|ctx)\b", note, re.I)
+    # The value must start with a digit. Prose like "identical weights, context, memory"
+    # otherwise matches on the bare comma before the word and int("") blows up.
+    m_ctx = re.search(r"(?<![\d,])(\d[\d,]*)\s*(?:served\s+)?(?:context|ctx)\b", note, re.I)
     if m_ctx:
         v = int(m_ctx.group(1).replace(",", ""))
         if v >= 1024:
