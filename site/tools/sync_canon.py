@@ -1541,6 +1541,15 @@ _CAP_NOTE_RE = re.compile(
     re.I,
 )
 _NO_CAP_RE = re.compile(r"\bno cap\b|\bnot capped\b|\buncapped\b|\bnot timed out\b|\bnever timed out\b", re.I)
+# Canon's own finish column says when a rubric-10 row hit a cap: Test 7 writes
+# timed_out / time_cap / timeout rc 124 / stopped at the 3-hour cap, Test 8 writes
+# agent exit 124 (cap 7200 s). A bare "cap" is never matched, because the clean
+# reply-cap outcome ("reply-cap no output") is not a wall-clock cap.
+_FINISH_CAP_RE = re.compile(
+    r"\btimed[_ ]out\b|\btime[_ ]?cap\b|\btimeout\b|\bexit\s+124\b|\brc\s+124\b"
+    r"|\bstopped\b[^.]{0,40}?\bcap\b",
+    re.I,
+)
 _HARNESS_FAIL_RE = re.compile(
     r"harness failure"
     r"|\bagent[ _]rc\s*137\b"
@@ -1568,6 +1577,13 @@ def note_capped(note: str | None) -> bool:
 def note_harness_failure(note: str | None) -> bool:
     """True when the note describes this row's own abort (SIGKILL / exit 137 / OOM)."""
     return bool(note and _HARNESS_FAIL_RE.search(note))
+
+
+def finish_timed_out(finish: str | None) -> bool:
+    """True when canon's finish column says the row hit its wall-clock cap."""
+    if not finish:
+        return False
+    return bool(_FINISH_CAP_RE.search(finish))
 
 
 def annotate_run_validity(runs: list[dict[str, Any]]) -> dict[str, int]:
@@ -2046,6 +2062,9 @@ def main() -> int:
                 total = sum(vals)
         fin = (finish_raw or "").strip() or None
         run["finish_reason"] = fin
+        # The canonical finish column is the primary cap signal for these suites; the
+        # note fallback in annotate_run_validity only runs when no boolean was stamped.
+        run["metrics"]["timed_out"] = finish_timed_out(fin)
         if total is not None:
             if total >= 8:
                 run["status"] = "pass"
