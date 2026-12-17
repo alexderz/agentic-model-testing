@@ -196,6 +196,12 @@ check(not sc.note_capped("the timeout -k 30 2700 line shows the timeout process 
 check(not sc.note_capped("cargo test timed out after 600 s unrun"), "a test timing out inside the agent's own work is not a capped run")
 check(sc.note_harness_failure("harness failure: agent exited 137 at 2m16s"), "exit 137 / harness failure is an infra abort")
 check(not sc.note_harness_failure("agent exit 0, 42 turns"), "a clean exit is not an infra abort")
+check(sc.finish_timed_out("timed_out"), "a canon finish of timed_out is capped")
+check(sc.finish_timed_out("timeout rc 124"), "a canon finish of timeout rc 124 is capped")
+check(sc.finish_timed_out("stopped at the 3-hour cap"), "a canon finish stopped at the cap is capped")
+check(sc.finish_timed_out("agent exit 124 (cap 7200 s)"), "a canon finish with agent exit 124 is capped")
+check(not sc.finish_timed_out("clean, agent exit 0; reply-cap no output"), "a reply-cap finish is not a wall-clock cap")
+check(not sc.finish_timed_out("ok"), "a clean finish is not capped")
 
 cap = make_run("t4-capped", "t2", tok_s=1.96, tokens=5291, wall=2700.5)
 cap["speed"]["decode_tok_s"] = 79.05
