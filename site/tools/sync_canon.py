@@ -126,7 +126,7 @@ PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("surname", re.compile(_TOK_SURNAME, re.I)),
     ("user-dot", re.compile(re.escape(_TOK_USER_PREFIX), re.I)),
     ("host-s-prefix", re.compile(_TOK_HOST_S + r"-(?!orbit|ring|rings|body|planet|arm|gear|grad|glow|group|label|track|system|pivot|spin|rot|disk|disc|shadow|sphere|band|path|anim|g\b|el\b)", re.I)),
-    ("host-s-context", re.compile(r"\b(?:on|via|from)\s+" + _TOK_HOST_S + r"\b|" + _TOK_HOST_S + r"\s+(?:proxy|sandbox|host|disk|nvme|nas)", re.I)),
+    ("host-s-context", re.compile(r"\b(?:on|via|from)\s+" + _TOK_HOST_S + r"\b|\b" + _TOK_HOST_S + r"\s+(?:proxy|sandbox|gateway|reboot|restart|host|disk|nvme|nas)\b", re.I)),
     ("host-t", re.compile(r"\b" + _TOK_HOST_T + r"\b(?!\s*(?:v\b|xp\b|rtx\b|black\b|moon))", re.I)),
     ("host-p", re.compile(r"\b" + _TOK_HOST_P + r"\b", re.I)),
     ("internal-bot", re.compile(r"\b" + _TOK_BOT_I + r"\b")),
@@ -170,6 +170,8 @@ _SAN_RULES: list[tuple[re.Pattern[str], str, bool]] = [
     (re.compile(r"\(app fault\s*\)"), "(app fault)", False),
     (re.compile(r"\b" + _TOK_HOST_S + r"\s+proxy\b", re.I), "client proxy", True),
     (re.compile(r"\bon\s+" + _TOK_HOST_S + r"\b", re.I), "on local host", True),
+    (re.compile(r"\b" + _TOK_HOST_S + r"\s+gateway\b", re.I), "local gateway", True),
+    (re.compile(r"\b" + _TOK_HOST_S + r"\s+(reboot|restart)\b", re.I), r"local \1", True),
     (re.compile(r"\b" + _TOK_HOST_S + r"-[A-Za-z0-9._-]+", re.I), "host-case", True),
     (re.compile(r"\b" + _TOK_HOST_T + r"\b(?!\s*(?:v\b|xp\b|rtx\b|black\b|moon))", re.I), "GPU host", True),
     (re.compile(r"\b" + _TOK_HOST_P + r"\b", re.I), "remote host", True),
@@ -1537,7 +1539,8 @@ _CAP_NOTE_RE = re.compile(
     # inside the agent's own work, not the harness ending the run.
     r"|\b(?:run|ticket|case|agent|attempt|job|trial)\b[^.]{0,32}?\btimed[ _-]out\b[^.]{0,24}?\b(?:at|after)\s+[\d,]+(?:\.\d+)?\s*s\b"
     r"|\bhit (?:the|its) [\d,]+(?:\.\d+)?\s*s cap\b"
-    r"|\bcap(?:ped)? (?:at|after) [\d,]+(?:\.\d+)?\s*s\b",
+    r"|\bcap(?:ped)? (?:at|after) [\d,]+(?:\.\d+)?\s*s\b"
+    r"|\btimed[_ -]out at (?:the )?full (?:3[- ]hour|three[- ]hour) cap\b",
     re.I,
 )
 _NO_CAP_RE = re.compile(r"\bno cap\b|\bnot capped\b|\buncapped\b|\bnot timed out\b|\bnever timed out\b", re.I)

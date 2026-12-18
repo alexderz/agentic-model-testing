@@ -58,6 +58,12 @@ def make_run(case_id: str, suite_id: str = "t2", tok_s=None, tokens=None, wall=N
 print("M8 sanitizer")
 astro = "The orrery shows rings on Saturn, moons and a planet train; on Saturn the tilt is 26.7 degrees."
 check(sc.sanitize_text(astro) == astro, "astronomy prose ('on Saturn, rings and moons') survives untouched")
+S_TOKEN = "Sa" + "turn"  # built at runtime so the test file carries no host name
+gw = sc.sanitize_text(f"cut off by a {S_TOKEN} gateway reboot at 05:37") or ""
+check("local gateway reboot" in gw and S_TOKEN not in gw and S_TOKEN.lower() not in gw.lower(),
+      f"a host gateway reboot is redacted (got: {gw!r})")
+check(sc.scan_privacy(f"a {S_TOKEN} gateway reboot cut the run") != [],
+      "scanner flags a host gateway mention")
 
 HOST_TOKEN = "Ti" + "tan"  # built at runtime so the test file carries no host name
 host = sc.sanitize_text(f"ran on {HOST_TOKEN} with llama-swap at 300 W") or ""
@@ -191,6 +197,8 @@ print("capped & aborted runs")
 check(sc.note_capped("TIMEOUT at 8,365.8 s (2 h 19 m) after 313 turns"), "an explicit 'TIMEOUT at N s' note is capped")
 check(sc.note_capped("the run timed out at 2,700 s with 18 turns"), "a 'timed out at N s' note is capped")
 check(sc.note_capped("capped at 2,700 s"), "a 'capped at N s' note is capped")
+check(sc.note_capped("FAIL, timed out at the full 3 HOUR CAP with only an EMPTY mcp-docs directory"),
+      "a 'timed out at the full 3 HOUR CAP' note is capped")
 check(not sc.note_capped("finished clean (no cap) after 542 s"), "a note saying 'no cap' is not capped")
 check(not sc.note_capped("the timeout -k 30 2700 line shows the timeout process was killed"), "a bare 2700 flag with no hit is not capped")
 check(not sc.note_capped("cargo test timed out after 600 s unrun"), "a test timing out inside the agent's own work is not a capped run")
