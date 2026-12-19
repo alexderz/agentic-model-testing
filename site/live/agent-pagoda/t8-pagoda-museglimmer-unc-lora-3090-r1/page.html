@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Pagoda</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#9fd4f2;}
+  #app{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- renderer / scene ----------
+const container = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd4f2);
+scene.fog = new THREE.Fog(0x9fd4f2, 70, 120);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 300);
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x6f9a5a, 1.15));
+const sun = new THREE.DirectionalLight(0xfff1c4, 2.6);
+sun.position.set(28, 42, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -30; sun.shadow.camera.right = 30;
+sun.shadow.camera.top = 34;  sun.shadow.camera.bottom = -12;
+sun.shadow.camera.near = 5;  sun.shadow.camera.far = 120;
+sun.shadow.bias = -0.0008;
+sun.shadow.normalBias = 0.06;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xbcd9ff, 0.55);
+fill.position.set(-25, 18, -22);
+scene.add(fill);
+
+// ---------- deterministic RNG ----------
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+const rnd = mulberry32(20261219);
+const pick = arr => arr[Math.floor(rnd()*arr.length)];
+const centered = w => { const a=[]; for(let i=0;i<w;i++) a.push(i-(w-1)/2); return a; };
+
+// ---------- voxel collection ----------
+const voxels = [];
+function v(x,y,z,c,sx=1,sy=1,sz=1){ voxels.push({x,y,z,c,sx,sy,sz}); }
+const C = {
+  grass:['#5aa657','#63b05f','#52964e','#6cb866','#57a353'],
+  stone:['#9aa3ab','#8f979f','#a7afb6','#969fa7'],
+  roof:'#33555f', roofTop:'#416b75', roofEdge:'#c9973f',
+  wall:'#e9d9a8', wall2:'#dfca96', pillar:'#7a3b24', pillarDark:'#5e2c1a',
+  gold:'#e6b83c', goldLight:'#f2d06b', goldDark:'#c9973f',
+  wood:'#6b4226', woodDark:'#5a2f1d',
+  red:'#c93a2e', redDark:'#a92d22', black:'#2b2b2e',
+  trunk:'#6b4226', trunkDark:'#55331e',
+  pink:['#f7a8c4','#f48fb1','#fbd0dd','#f79bbd','#fde6ee'],
+  leaf:['#4da85a','#55b264','#45934e','#62b96e'],
+  water:['#3a9ad9','#3593d2','#45a5de','#2f8ac6'],
+  sand:'#d9c98f'
+};
+
+// ---------- ground, path, pond ----------
+const POND = { x0:8, x1:13, z0:5, z1:10 };
+// stepped underside: a solid voxel diorama base, not a thin floating sheet
+for(let x=-22;x<22;x++) for(let z=-22;z<22;z++) v(x,-1,z,'#4e8a4a');
+for(const x of centered(40)) for(const z of centered(40)) v(x,-2,z,'#7a6a55');
+for(const x of centered(34)) for(const z of centered(34)) v(x,-3,z,'#6b5c4a');
+for(let x=-22;x<22;x++) for(let z=-22;z<22;z++){
+  const inPond = x>=POND.x0 && x<=POND.x1 && z>=POND.z0 && z<=POND.z1;
+  const edgePond = inPond && (x===POND.x0||x===POND.x1||z===POND.z0||z===POND.z1);
+  const path = Math.abs(x)<=1 && z>=7 && z<=14;
+  const plaza = Math.abs(x)<=7 && Math.abs(z)<=7;
+  if(edgePond) v(x,0,z,C.sand);
+  else if(inPond) v(x,0,z, pick(C.water));
+  else if(path) v(x,0,z, pick(C.stone));
+  else if(plaza) v(x,0,z, pick(C.stone));
+  else v(x,0,z, pick(C.grass));
+}
+// pond sparkles + lilies
+v(9,0.6,7,'#8fd0f2',0.7,0.2,0.7); v(12,0.6,9,'#8fd0f2',0.6,0.2,0.6); v(10,0.6,8,'#a8dcf5',0.5,0.2,0.5);
+v(9,1,7,'#4da85a',0.9,0.35,0.9); v(11.5,1,9,'#55b264',0.8,0.35,0.8); v(12,1,6,'#45934e',0.7,0.35,0.7);
+v(9,1.45,7,'#f48fb1',0.45,0.4,0.45);
+
+// flowers scattered (avoid plaza / pond / path)
+for(let i=0;i<90;i++){
+  const x=Math.floor(rnd()*44)-22, z=Math.floor(rnd()*44)-22;
+  if(Math.abs(x)<=7&&Math.abs(z)<=7) continue;
+  if(x>=POND.x0-1&&x<=POND.x1+1&&z>=POND.z0-1&&z<=POND.z1+1) continue;
+  if(Math.abs(x)<=1&&z>=7&&z<=14) continue;
+  v(x,1,z, pick(['#ffffff','#f7a8c4','#ffca66','#fde6ee']), 0.45,0.5,0.45);
+}
+
+// ---------- stone platform ----------
+function platformLayer(w,y){
+  for(const x of centered(w)) for(const z of centered(w)) v(x,y,z, pick(C.stone));
+}
+platformLayer(15,1); platformLayer(13,2); platformLayer(11,3);
+// wooden floor of pagoda
+for(const x of centered(9)) for(const z of centered(9)) v(x,4,z,'#6b4226');
+// gold trim on floor edge
+for(const x of centered(9)){ v(x,4.55,4,'#c9973f',1,0.1,0.3); v(x,4.55,-4,'#c9973f',1,0.1,0.3); }
+for(const z of centered(7)){ v(4,4.55,z,'#c9973f',0.3,0.1,1); v(-4,4.55,z,'#c9973f',0.3,0.1,1); }
+
+// ---------- five-story pagoda ----------
+function story(baseY, w, bodyH, eaveW, isFirst){
+  const xs = centered(w), zs = centered(w);
+  const front = zs[zs.length-1], back = zs[0];
+  for(let layer=0; layer<bodyH; layer++){
+    const y = baseY+layer;
+    for(const x of xs) for(const z of zs){
+      const corner = (x===xs[0]||x===xs[xs.length-1]) && (z===zs[0]||z===zs[zs.length-1]);
+      let c = (layer===bodyH-1 || layer===0) ? C.wall2 : C.wall;
+      if(corner) c = C.pillar;
+      // front / back / side windows on middle layer
+      if(layer===1){
+        const mid = Math.abs(x)<1 && (z===front||z===back);
+        const sideWin = Math.abs(z)<1 && (x===xs[0]||x===xs[xs.length-1]);
+        if(mid || sideWin) c = pick(['#1f3a4a','#ffca66','#2a4a5e']);
+      }
+      v(x,y,z,c);
+    }
+    // front door on first story, lower two layers
+    if(isFirst && layer<2){
+      v(0,y,front+0.55, C.woodDark, 1.1,1,0.35);
+      if(layer===0) v(0,y,front+0.75,'#ffca66',0.4,0.5,0.1);
+    }
+    // eave corbels: small dark cubes just under roof on front/back
+    if(layer===bodyH-1){
+      for(const x of xs) if(Math.abs(x)%1===0 || true){ /* keep wall top */ }
+    }
+  }
+  // eaves: two stepped slabs + upturned corners
+  const ey = baseY+bodyH;
+  for(const x of centered(eaveW)) for(const z of centered(eaveW)) v(x,ey,z,C.roof);
+  for(const x of centered(eaveW-2)) for(const z of centered(eaveW-2)) v(x,ey+1,z,C.roofTop);
+  // upturned corners: step out at roof level, then rise one voxel, gold-tipped
+  const cx=(eaveW-1)/2+1, cz=(eaveW-1)/2+1, inner=(eaveW-1)/2;
+  for(const sx of [-1,1]) for(const sz of [-1,1]){
+    v(sx*cx, ey, sz*cz, C.roof);           // outward extension, sitting on slab edge
+    v(sx*cx, ey, sz*inner, C.roof);        // L-arm along x
+    v(sx*inner, ey, sz*cz, C.roof);        // L-arm along z
+    v(sx*cx, ey+1, sz*cz, C.roofEdge);     // upturned tip on top of the extension
+  }
+  // ridge finials front/back of upper slab
+  v(0,ey+2, (eaveW-2)/2, C.gold, 1,1,1);
+  v(0,ey+2,-((eaveW-2)/2), C.gold, 1,1,1);
+  return ey+2; // next story base
+}
+let y = 5;
+y = story(y, 7, 3, 11, true);
+y = story(y, 6, 3, 10, false);
+y = story(y, 5, 3, 9,  false);
+y = story(y, 4, 3, 8,  false);
+y = story(y, 3, 3, 7,  false);
+
+// ---------- spire ----------
+(function spire(baseY){
+  for(const x of centered(3)) for(const z of centered(3)) v(x,baseY,z,C.gold);
+  for(const x of centered(3)) for(const z of centered(3)) v(x,baseY+1,z,C.goldDark);
+  for(const x of centered(2)) for(const z of centered(2)) v(x,baseY+2,z,C.goldLight);
+  v(0,baseY+3,0,C.gold,1,1,1);
+  v(0,baseY+4,0,C.goldLight,0.8,1.2,0.8);
+  v(0,baseY+5,0,C.gold,0.55,0.9,0.55);
+  // side orbs (small cubes)
+  for(const sx of [-1,1]) for(const sz of [-1,1]) v(sx*1.6,baseY+2.5,sz*1.6,C.goldLight,0.5,0.5,0.5);
+})(y);
+
+// ---------- torii gate (front, facing +z) ----------
+(function torii(cx,cz){
+  for(const px of [-3,3]){
+    for(let yy=1; yy<=5; yy++) v(cx+px,yy,cz,C.red,1.15,1,1.15);
+    v(cx+px,1.35,cz,'#9aa3ab',1.5,0.3,1.5); // stone base
+    v(cx+px,6,cz,C.black,1.45,0.85,1.45);    // shimaki
+  }
+  for(let yy=1; yy<=4; yy++) v(cx,yy,cz,C.red);
+  v(cx,6,cz,C.black,1.45,0.85,1.45);
+  // lower lintel (nuki)
+  for(const x of centered(8)) v(cx+x,5,cz,C.red,1,1,1.2);
+  // upper lintel (kasagi) + upturned ends, stepped out then up
+  for(const x of centered(10)) v(cx+x,7,cz,C.black,1,1,1.3);
+  for(const sx of [-1,1]){
+    v(cx+sx*5.5,7,cz,C.black,1,1,1.3);
+    v(cx+sx*5.5,8,cz,C.black,1,0.8,1.3); // upturned tip
+    v(cx+sx*4.5,8,cz,C.black,1,0.6,1.3);
+  }
+  v(cx,7,cz,'#c9973f',0.8,0.35,1.1); // centre ornament
+})(0,13);
+
+// ---------- cherry trees ----------
+function cherryTree(cx,cz,R=3){
+  for(let yy=1; yy<=3; yy++) v(cx,yy,cz,C.trunk);
+  v(cx-1,4,cz,C.trunkDark); v(cx+1,4,cz,C.trunkDark); v(cx,4,cz-1,C.trunkDark); v(cx,4,cz+1,C.trunkDark);
+  v(cx,4,cz,C.trunkDark);
+  const top = 5;
+  for(let dx=-R; dx<=R; dx++) for(let dy=0; dy<=R+1; dy++) for(let dz=-R; dz<=R; dz++){
+    const d = Math.sqrt(dx*dx + (dy-1.2)*(dy-1.2)*0.85 + dz*dz);
+    if(d <= R+0.4 && rnd()>0.12) v(cx+dx, top+dy, cz+dz, pick(C.pink));
+  }
+  // white highlight cluster
+  v(cx,top+2,cz,'#ffffff',1.4,0.8,1.4);
+}
+cherryTree(-13,-6,3);
+cherryTree(13,-9,3);
+cherryTree(-14,6,2.5);
+cherryTree(16,1,2.5);
+cherryTree(-8,-15,3);
+cherryTree(8,-15,2.5);
+
+// ---------- bushes, rocks, lanterns, bamboo ----------
+function bush(cx,cz){
+  for(let dx=-1;dx<=1;dx++) for(let dy=0;dy<=1;dy++) for(let dz=-1;dz<=1;dz++){
+    if(Math.abs(dx)+Math.abs(dz)<=2 || dy===0) v(cx+dx,1+dy,cz+dz,pick(C.leaf));
+  }
+}
+bush(-5,8); bush(5,8); bush(-9,-1); bush(9,-1); bush(-4,-9); bush(8,-11);
+function rock(cx,cz){
+  v(cx,1,cz,pick(C.stone)); v(cx+1,1,cz+1,pick(C.stone),0.8,0.8,0.8); v(cx,1,cz+1,pick(C.stone),0.7,0.6,0.7);
+}
+rock(-8,3); rock(8,3); rock(-13,-10); rock(13,-11); rock(4,11);
+function lantern(cx,cz){
+  v(cx,1,cz,'#9aa3ab',1.3,0.6,1.3);
+  v(cx,2,cz,'#8f979f',0.8,1,0.8);
+  v(cx,3,cz,'#ffca66',1.15,0.9,1.15); // glowing light box
+  v(cx,3.6,cz,'#2b2b2e',0.4,0.3,0.4);
+  for(const x of centered(3)) v(cx+x,4,cz,'#33555f');
+  v(cx,4.8,cz,'#c9973f',0.6,0.5,0.6);
+}
+lantern(-5,6); lantern(5,6);
+// bamboo clump back-left
+for(let i=0;i<5;i++){
+  const bx=-15+(i%3)*1.2, bz=-12+Math.floor(i/3)*1.4;
+  for(let yy=1;yy<=5;yy++) v(bx,yy,bz, yy%2? '#4da85a':'#55b264',0.55,1,0.55);
+  v(bx,6,bz,'#62b96e',0.6,0.7,0.6);
+}
+// voxel sun in sky
+v(-20,28,-20,'#ffd94d',2.4,2.4,2.4); v(-19,28,-20,'#ffca66',1,1,1); v(-20,27,-20,'#ffca66',1,1,1);
+
+// ---------- build instanced voxel mesh ----------
+const geo = new THREE.BoxGeometry(1,1,1);
+const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const mesh = new THREE.InstancedMesh(geo, mat, voxels.length);
+const dummy = new THREE.Object3D();
+const col = new THREE.Color();
+voxels.forEach((vo,i)=>{
+  dummy.position.set(vo.x, vo.y, vo.z);
+  dummy.scale.set(vo.sx, vo.sy, vo.sz);
+  dummy.rotation.set(0,0,0);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(i, dummy.matrix);
+  mesh.setColorAt(i, col.set(vo.c));
+});
+mesh.castShadow = true; mesh.receiveShadow = true;
+mesh.instanceMatrix.needsUpdate = true;
+if(mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+scene.add(mesh);
+
+// ---------- clouds (cubes, drifting) ----------
+const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const cloudGeo = new THREE.BoxGeometry(1,1,1);
+const clouds = [];
+function makeCloud(x,y,z,s){
+  const g = new THREE.Group();
+  const cells = [[0,0,0,3,1,2],[2,0,1,2,1,1],[-2,0,1,2,1,1],[1,1,0,2,1,2],[0,-1,0,2,0.6,1.5]];
+  for(const [dx,dy,dz,w,h,d] of cells){
+    const m = new THREE.Mesh(cloudGeo, cloudMat);
+    m.position.set(dx*s, dy*s, dz*s); m.scale.set(w*s,h*s,d*s);
+    m.castShadow = true; g.add(m);
+  }
+  g.position.set(x,y,z); g.userData.speed = 0.25 + (x%3)*0.08;
+  scene.add(g); clouds.push(g);
+}
+makeCloud(-14,27,-10,1.4); makeCloud(10,29,-14,1.6); makeCloud(2,31,8,1.3); makeCloud(-8,30,14,1.2);
+
+// ---------- falling blossom petals (small cubes) ----------
+const petalGeo = new THREE.BoxGeometry(0.38,0.13,0.38);
+const petalMats = [new THREE.MeshLambertMaterial({color:0xf7a8c4}),
+                   new THREE.MeshLambertMaterial({color:0xfbd0dd}),
+                   new THREE.MeshLambertMaterial({color:0xf48fb1})];
+const petals = [];
+const petalSources = [[-13,-6],[13,-9],[-14,6],[16,1],[-8,-15],[8,-15],[0,0]];
+for(let i=0;i<55;i++){
+  const src = petalSources[i % petalSources.length];
+  const m = new THREE.Mesh(petalGeo, petalMats[i%3]);
+  m.castShadow = true;
+  m.userData = {
+    cx: src[0], cz: src[1],
+    x: src[0] + (rnd()-0.5)*6, z: src[1] + (rnd()-0.5)*6,
+    y: 6 + rnd()*10,
+    fall: 0.7 + rnd()*0.7, sway: 0.4 + rnd()*0.7, phase: rnd()*Math.PI*2, spin: (rnd()-0.5)*2.5
+  };
+  m.position.set(m.userData.x, m.userData.y, m.userData.z);
+  scene.add(m); petals.push(m);
+}
+
+// ---------- camera orbit + animate ----------
+let lastW = window.innerWidth, lastH = window.innerHeight;
+function applyResize(){
+  if(window.innerWidth===lastW && window.innerHeight===lastH) return;
+  lastW = window.innerWidth; lastH = window.innerHeight;
+  camera.aspect = lastW/lastH; camera.updateProjectionMatrix();
+  renderer.setSize(lastW, lastH);
+}
+window.addEventListener('resize', applyResize);
+
+const startTime = performance.now();
+function animate(){
+  requestAnimationFrame(animate);
+  applyResize();
+  const t = (performance.now()-startTime)/1000;
+  const angle = 0.55 + t*0.055;              // slow orbit
+  const radius = 50;
+  camera.position.set(
+    Math.sin(angle)*radius,
+    16 + Math.sin(t*0.12)*0.8,
+    Math.cos(angle)*radius
+  );
+  camera.lookAt(0, 11.5, 0);
+
+  for(const c of clouds){
+    c.position.x += c.userData.speed*0.016;
+    if(c.position.x > 32) c.position.x = -32;
+  }
+  for(const p of petals){
+    const u = p.userData;
+    u.y -= u.fall*0.016;
+    u.phase += 0.016*1.4;
+    if(u.y < 0.6){
+      u.y = 10 + rnd()*6;
+      u.x = u.cx + (rnd()-0.5)*6; u.z = u.cz + (rnd()-0.5)*6;
+    }
+    p.position.set(u.x + Math.sin(u.phase)*u.sway, u.y, u.z + Math.cos(u.phase*0.8)*u.sway*0.7);
+    p.rotation.set(u.phase*0.6, u.phase, u.phase*0.4);
+  }
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
