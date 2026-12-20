@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxel Pagoda</title>
+<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#a8d8f0}canvas{display:block;width:100vw;height:100vh}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.1;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9fd3ee); scene.fog=new THREE.Fog(0x9fd3ee,55,110);
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,300);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+scene.add(new THREE.HemisphereLight(0xcfeaff,0x6a7a5a,1.1));
+const sun=new THREE.DirectionalLight(0xfff2cc,2.2); sun.position.set(25,35,18); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-30; sun.shadow.camera.right=30; sun.shadow.camera.top=30; sun.shadow.camera.bottom=-30; sun.shadow.camera.far=90; sun.shadow.bias=-0.0005;
+scene.add(sun);
+const fill=new THREE.DirectionalLight(0xaaccff,0.4); fill.position.set(-20,15,-20); scene.add(fill);
+
+// Materials cache
+const matCache={};
+function M(c,r=0.85){ const k=c+'_'+r; if(!matCache[k]) matCache[k]=new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:0.05}); return matCache[k]; }
+const boxGeo=new THREE.BoxGeometry(1,1,1);
+function cube(x,y,z,sx,sy,sz,color,ry=0,parent=scene){
+  const m=new THREE.Mesh(boxGeo,M(color)); m.position.set(x,y,z); m.scale.set(sx,sy,sz); m.rotation.y=ry;
+  m.castShadow=true; m.receiveShadow=true; parent.add(m); return m;
+}
+function flat(x,y,z,sx,sz,color,parent=scene){ return cube(x,y,z,sx,0.3,sz,color,0,parent); }
+
+// Ground: grass base + path
+cube(0,-0.6,0,70,1,70,0x5da24a);
+cube(0,-0.35,0,60,0.3,60,0x6db85a);
+// stone plaza under pagoda
+for(let i=0;i<4;i++){ const s=16-i*2.2; cube(0,0.15+i*0.35,0,s,0.35,s, i%2?0x9aa0a3:0x8a9094); }
+// path to torii (south +z)
+for(let i=0;i<10;i++) cube(0,0.32,10+i*1.6,3.2,0.15,1.3, i%2?0xb8a888:0xcbb99a);
+// side paths
+for(let i=0;i<6;i++){ cube(-12-i*1.6,0.32,4,1.3,0.15,3.2,0xb8a888); cube(12+i*1.6,0.32,4,1.3,0.15,3.2,0xcbb99a); }
+
+// Pagoda builder
+const pagoda=new THREE.Group(); scene.add(pagoda);
+const wallCols=[0xe8dcc0,0xe8dcc0,0xdccfae,0xdccfae,0xe8dcc0];
+function story(yBase, w, h, idx){
+  const g=new THREE.Group(); pagoda.add(g);
+  // corner pillars red
+  const off=w/2-0.5;
+  [[-off,-off],[off,-off],[-off,off],[off,off]].forEach(([x,z])=>cube(x,yBase+h/2,z,1,h,1,0xb03028,0,g));
+  // walls
+  cube(0,yBase+h/2,0,w-1,h,w-1,wallCols[idx%5],0,g);
+  // door / window dark insets front
+  cube(0,yBase+h/2, w/2-0.45, 1.6, h*0.55, 0.2, 0x3a2a1a,0,g);
+  cube(-w/4,yBase+h/2, w/2-0.45, 1.1, 1.1, 0.2, 0x2a4a6a,0,g);
+  cube(w/4,yBase+h/2, w/2-0.45, 1.1, 1.1, 0.2, 0x2a4a6a,0,g);
+  // eaves: two layers, upturned corners
+  const ew=w+3.2, eh=0.55;
+  cube(0,yBase+h+0.3,0,ew,eh,ew,0x2e4a6b,0,g); // main roof slab
+  cube(0,yBase+h+0.85,0,ew-1.6,0.45,ew-1.6,0x3a5f85,0,g); // upper slab
+  // roof underside trim gold
+  cube(0,yBase+h+0.02,0,ew-0.4,0.18,ew-0.4,0xc9a227,0,g);
+  // upturned corner tips: small boxes angled up at 4 corners
+  const c=ew/2-0.3;
+  [[-c,-c],[c,-c],[-c,c],[c,c]].forEach(([x,z])=>{
+    const tip=cube(x,yBase+h+0.75,z,1.1,0.35,1.1,0x2e4a6b,0,g);
+    tip.rotation.z = x>0? -0.35:0.35; tip.rotation.x = z>0? 0.35:-0.35;
+    cube(x*1.08,yBase+h+1.15,z*1.08,0.55,0.35,0.55,0xc9a227,0,g);
+  });
+  // ridge beam
+  cube(0,yBase+h+1.25,0,1.2,0.4,ew-1,0x1e344d,0,g);
+  return yBase+h+1.45; // next base
+}
+let y=1.4; // top of platform
+const widths=[11,9.2,7.6,6.2,4.8], heights=[3.4,3.1,2.9,2.7,2.5];
+for(let i=0;i<5;i++) y=story(y,widths[i],heights[i],i);
+// Spire: stacked decreasing cubes + gold rings
+let sy=y+0.2;
+for(let i=0;i<6;i++){ const s=1.6-i*0.22; cube(0,sy+0.4,0,s,0.8,s, i%2?0x8a6d2f:0xc9a227); sy+=0.85; }
+cube(0,sy+0.6,0,0.7,1.4,0.7,0xffd54a);
+cube(0,sy+1.6,0,0.35,0.7,0.35,0xffd54a);
+
+// Torii gate at south
+const torii=new THREE.Group(); torii.position.set(0,0,24); scene.add(torii);
+cube(-3.2,2.2,0,1,4.4,1,0xc0392b,0,torii); cube(3.2,2.2,0,1,4.4,1,0xc0392b,0,torii);
+cube(0,4.6,0,9.5,0.7,1.2,0x222222,0,torii); // kasagi black top
+cube(0,4.0,0,8.2,0.5,1.0,0xc0392b,0,torii); // shimaki
+cube(0,3.0,0,6.8,0.55,0.9,0xc0392b,0,torii); // nuki
+cube(0,4.6,0,9.5,0.25,1.2,0xc0392b,0,torii); // red edge? keep subtle - actually top trim
+// lanterns beside torii
+function lantern(x,z){ cube(x,0.5,z,1,1,1,0x888888); cube(x,1.2,z,1.3,0.5,1.3,0x333333); cube(x,1.9,z,1.1,0.7,1.1,0xffd54a); cube(x,2.5,z,1.3,0.4,1.3,0x333333); }
+lantern(-5.5,24); lantern(5.5,24); lantern(-6,8); lantern(6,8);
+
+// Pond west
+const pond=new THREE.Group(); pond.position.set(-16,0,10); scene.add(pond);
+cube(0,0.25,0,12,0.5,8,0x3a7bd5,0,pond);
+cube(0,0.55,0,11,0.15,7,0x5aa8e8,0,pond);
+// lily pads & stones
+[[-3,-1],[2,1.5],[0,-2.5],[3.5,-1.5],[-1.5,2]].forEach(([x,z])=>cube(x,0.7,z,1.2,0.15,1.2,0x3e9e4f,0,pond));
+[[-5,3],[5,3],[-5,-3],[5,-3]].forEach(([x,z])=>cube(x,0.4,z,1.4,0.8,1.4,0x9aa0a3,0,pond));
+// bridge over pond
+for(let i=0;i<5;i++) cube(-6+i*1.2,0.9,0,1.1,0.3,2.6,0x8a5a2b,0,pond);
+
+// Cherry trees
+function cherry(x,z,scale=1){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.scale.setScalar(scale); scene.add(g);
+  cube(0,1.2,0,1.1,2.4,1.1,0x6b4226,0,g);
+  cube(0.7,2.6,0.3,0.8,1.2,0.8,0x6b4226,0,g); cube(-0.7,2.6,-0.3,0.8,1.2,0.8,0x6b4226,0,g);
+  // foliage pink clusters
+  const cols=[0xffb7d5,0xff9ec6,0xffc9de,0xf78fb8];
+  const pts=[[0,4.2,0,3.4],[ -1.8,3.6,0.5,2.4],[1.8,3.6,-0.5,2.4],[0.5,3.4,1.8,2.2],[-0.5,3.4,-1.8,2.2],[0,5.2,0,2.2],[1.2,4.8,1.2,1.6],[-1.2,4.8,-1.2,1.6]];
+  pts.forEach(([px,py,pz,s],i)=>cube(px,py,pz,s,s,s,cols[i%4],0,g));
+  // white blossom accents
+  cube(0.8,4.0,0.8,1,1,1,0xffffff,0,g); cube(-0.9,4.6,-0.7,0.9,0.9,0.9,0xffffff,0,g);
+}
+cherry(-13,-8,1.2); cherry(13,-9,1.1); cherry(-14,2,1.0); cherry(14,3,1.15); cherry(-9,-14,0.9); cherry(9,-14,1.0); cherry(-18,14,1.1); cherry(18,14,1.0);
+// pine trees (green cones as stacked cubes)
+function pine(x,z){ const g=new THREE.Group(); g.position.set(x,0,z); scene.add(g);
+  cube(0,1,0,1,2,1,0x5a3a22,0,g);
+  cube(0,2.8,0,3.4,1.4,3.4,0x2e7d32,0,g); cube(0,4.2,0,2.4,1.3,2.4,0x388e3c,0,g); cube(0,5.5,0,1.4,1.2,1.4,0x43a047,0,g);
+}
+pine(-20,-4); pine(20,-4); pine(-20,18); pine(20,18);
+// bushes / rocks / grass tufts
+for(let i=0;i<24;i++){ const a=i/24*Math.PI*2, r=20+ (i%3)*3; cube(Math.cos(a)*r,0.5,Math.sin(a)*r,1.2,1,1.2, i%2?0x4caf50:0x66bb6a); }
+for(let i=0;i<12;i++){ const a=i/12*Math.PI*2+0.3, r=22+(i%4)*2; cube(Math.cos(a)*r,0.35,Math.sin(a)*r,1.4,0.7,1.4,0x9aa0a3); }
+// distant mountains (voxel hills)
+[[-28,-28,14],[0,-32,16],[28,-28,14],[-30,28,12],[30,28,12]].forEach(([x,z,s])=>{
+  cube(x,1,z,s,2,s,0x7aa87a); cube(x,3,z,s*0.7,2,s*0.7,0x8ab88a); cube(x,4.6,z,s*0.4,1.6,s*0.4,0xffffff);
+});
+
+// Petals: small pink boxes drifting
+const petals=[];
+const petalGeo=new THREE.BoxGeometry(0.35,0.06,0.35);
+const petalMat=new THREE.MeshStandardMaterial({color:0xffb7d5,roughness:0.9,side:THREE.DoubleSide});
+for(let i=0;i<70;i++){
+  const p=new THREE.Mesh(petalGeo,petalMat);
+  p.position.set((Math.random()-0.5)*36, 2+Math.random()*14, (Math.random()-0.5)*36);
+  p.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);
+  p.userData={vx:0.4+Math.random()*0.6, vy:-(0.5+Math.random()*0.7), ph:Math.random()*Math.PI*2, rs:(Math.random()-0.5)*2};
+  p.castShadow=false; scene.add(p); petals.push(p);
+}
+
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t=clock.getElapsedTime();
+  const ang=t*0.12;
+  camera.position.set(Math.sin(ang)*30, 13+Math.sin(t*0.15)*1.5, Math.cos(ang)*30);
+  camera.lookAt(0,6,0);
+  petals.forEach(p=>{
+    p.position.y+=p.userData.vy*0.016; p.position.x+=p.userData.vx*0.016+Math.sin(t*1.5+p.userData.ph)*0.01;
+    p.rotation.x+=p.userData.rs*0.016; p.rotation.z+=p.userData.rs*0.012;
+    if(p.position.y<0.2){ p.position.y=12+Math.random()*4; p.position.x=(Math.random()-0.5)*36; p.position.z=(Math.random()-0.5)*36; }
+  });
+  renderer.render(scene,camera);
+}
+animate();
+</script></body></html>
