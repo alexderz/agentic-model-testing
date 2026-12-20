@@ -1782,6 +1782,36 @@ def upsert_run(runs_map: dict[str, dict[str, Any]], new_run: dict[str, Any]) -> 
 # Main Pipeline
 # ---------------------------------------------------------------------------
 
+def removed_runs_all_excluded(
+    prev_runs_doc: dict[str, Any] | None,
+    final_runs: list[dict[str, Any]],
+    curation: "CurationEngine",
+) -> bool:
+    """True when every previously published run that disappeared is excluded by curation.
+
+    A curated publication exclusion legitimately shrinks the bundle; the dataset
+    is not partial. Any disappearance the curation overlay does not explain keeps
+    the partial-dataset guard armed.
+    """
+    if not prev_runs_doc:
+        return False
+    new_ids = {(r.get("suite_id"), r.get("id")) for r in final_runs}
+    removed = [
+        r for r in (prev_runs_doc.get("runs") or [])
+        if (r.get("suite_id"), r.get("id")) not in new_ids
+    ]
+    if not removed:
+        return False
+    return all(
+        curation.is_excluded(
+            str(r.get("suite_id") or ""),
+            str(r.get("id") or ""),
+            r.get("note"),
+        )
+        for r in removed
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build deterministic Schema v2 JSON bundle from repo baseline + lab canon.")
     parser.add_argument("--lab-dir", default=default_lab_dir(), help="Path to read-only lab repo (canon ref + SSD telemetry).")
@@ -3303,14 +3333,23 @@ def main() -> int:
         except Exception as exc:
             shrink.append(f"unreadable committed manifest: {exc}")
     if shrink:
-        if not args.allow_partial:
+        prev_runs_doc = None
+        try:
+            prev_runs_path = os.path.join(V2_DIR, "runs.json")
+            if os.path.isfile(prev_runs_path):
+                prev_runs_doc = read_json(prev_runs_path)
+        except Exception:
+            prev_runs_doc = None
+        deliberate = removed_runs_all_excluded(prev_runs_doc, final_runs, cur)
+        if not deliberate and not args.allow_partial:
             sys.stderr.write(
                 "REFUSING TO WRITE PARTIAL DATASET (would shrink the published bundle):\n  "
                 + "\n  ".join(shrink)
                 + "\nRe-run with a readable --lab-dir, or pass --allow-partial to accept the smaller bundle.\n"
             )
             return 4
-        manifest_doc["partial"] = True
+        if not deliberate:
+            manifest_doc["partial"] = True
     if args.repo_only:
         manifest_doc["partial"] = True
 

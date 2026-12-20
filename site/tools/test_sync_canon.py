@@ -247,6 +247,23 @@ probe["speed"]["rate_kind"] = "short-benchmark"
 sc.merge_telemetry_into_run(probe, {"tok_s": 88.0, "rate_source": "proxy"}, DummyCuration())
 check(probe["speed"]["tok_s"] == 88.0, "a short-benchmark probe may use its decode rate as the rate")
 
+class ExclusionOnly:
+    def __init__(self, excluded):
+        self.excluded = set(excluded)
+    def is_excluded(self, suite_id, case_id, note=None):
+        return (suite_id, case_id) in self.excluded
+
+prev_runs = {"runs": [
+    {"id": "keep-1", "suite_id": "t1", "note": ""},
+    {"id": "free-1", "suite_id": "t5", "note": "publication exclusion"},
+]}
+check(sc.removed_runs_all_excluded(prev_runs, [{"id": "keep-1", "suite_id": "t1"}], ExclusionOnly({("t5", "free-1")})),
+      "a shrink explained entirely by curated exclusions is deliberate, not partial")
+check(not sc.removed_runs_all_excluded(prev_runs, [{"id": "keep-1", "suite_id": "t1"}], ExclusionOnly(set())),
+      "an unexplained missing run keeps the partial-dataset guard armed")
+check(not sc.removed_runs_all_excluded(prev_runs, prev_runs["runs"], ExclusionOnly({("t5", "free-1")})),
+      "no removed runs is not a deliberate exclusion shrink")
+
 print()
 if FAILED:
     print(f"{len(FAILED)} of {len(FAILED) + 0} checks FAILED")
