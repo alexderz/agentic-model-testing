@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Voxel Pagoda Garden</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#bfe3f2}
+  canvas{display:block}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+/* ---------------- deterministic rng ---------------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const rand=mulberry32(20261221);
+const R=(a,b)=>a+(b-a)*rand();
+const pick=a=>a[(rand()*a.length)|0];
+
+/* ---------------- renderer / scene / camera ---------------- */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.setSize(window.innerWidth,window.innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.06;
+document.body.appendChild(renderer.domElement);
+
+const SKY=0xbfe3f2;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(SKY);
+scene.fog=new THREE.Fog(SKY,80,230);
+
+const camera=new THREE.PerspectiveCamera(52,window.innerWidth/window.innerHeight,0.1,600);
+
+/* ---------------- lights ---------------- */
+scene.add(new THREE.HemisphereLight(0xd8ecff,0x8fa878,1.05));
+
+const sun=new THREE.DirectionalLight(0xfff1d6,2.3);
+sun.position.set(40,62,26);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera;
+sc.left=-44;sc.right=44;sc.top=44;sc.bottom=-44;sc.near=10;sc.far=220;
+sun.shadow.bias=-0.0005;
+sun.shadow.normalBias=0.04;
+scene.add(sun);
+sun.target.position.set(0,8,0);
+scene.add(sun.target);
+
+const fill=new THREE.DirectionalLight(0xbcd2ff,0.45);
+fill.position.set(-34,22,-28);
+scene.add(fill);
+
+/* ---------------- helpers ---------------- */
+const unitBox=new THREE.BoxGeometry(1,1,1);
+const _m=new THREE.Matrix4(),_p=new THREE.Vector3(),_q=new THREE.Quaternion(),_s=new THREE.Vector3(),_c=new THREE.Color(),_e=new THREE.Euler();
+const matCache=new Map();
+function mat(color,extra){
+  const key=color+'|'+(extra?JSON.stringify(extra):'');
+  let m=matCache.get(key);
+  if(!m){m=new THREE.MeshLambertMaterial(Object.assign({color},extra||{}));matCache.set(key,m);}
+  return m;
+}
+function voxelize(){
+  const items=[];
+  return {
+    add(x,y,z,sx,sy,sz,color){items.push({x,y,z,sx,sy,sz,color});},
+    build(opts){
+      opts=opts||{};
+      const mesh=new THREE.InstancedMesh(unitBox,mat(0xffffff),items.length);
+      for(let i=0;i<items.length;i++){
+        const it=items[i];
+        _m.compose(_p.set(it.x,it.y,it.z),_q,_s.set(it.sx,it.sy,it.sz));
+        mesh.setMatrixAt(i,_m);
+        mesh.setColorAt(i,_c.set(it.color));
+      }
+      mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      mesh.castShadow=opts.cast!==false;
+      mesh.receiveShadow=opts.receive!==false;
+      mesh.frustumCulled=false;
+      (opts.parent||scene).add(mesh);
+      return mesh;
+    }
+  };
+}
+function box(w,h,d,color,x,y,z,opts){
+  opts=opts||{};
+  const m=new THREE.Mesh(unitBox,mat(color,opts.mat));
+  m.scale.set(w,h,d);
+  m.position.set(x,y,z);
+  m.castShadow=opts.cast!==false;
+  m.receiveShadow=opts.receive!==false;
+  (opts.parent||scene).add(m);
+  return m;
+}
+
+/* ---------------- ground ---------------- */
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(800,800),mat(0x7fa763));
+ground.rotation.x=-Math.PI/2;
+ground.position.y=-1.02;
+ground.receiveShadow=true;
+scene.add(ground);
+
+/* ---------------- pond geometry helpers ---------------- */
+const PC={x:-13.5,z:9.5},PR={x:5.4,z:4.0};
+function pondD(x,z){
+  const dx=(x-PC.x)/PR.x,dz=(z-PC.z)/PR.z;
+  return Math.sqrt(dx*dx+dz*dz);
+}
+
+/* ---------------- grass, flowers, distant treeline ---------------- */
+const GH=22;
+const GRASS=[0x7fae67,0x8ab873,0x74a35e,0x92bf7a,0x7bab66,0x86b36d];
+const FLOWERS=[0xf5f2e8,0xf3d34e,0xe2574e,0xf0a3c6,0xc39ae0];
+const gv=voxelize();
+for(let x=-GH;x<=GH;x++){
+  for(let z=-GH;z<=GH;z++){
+    if(pondD(x,z)<1.04)continue;
+    gv.add(x,-0.5,z,1,1,1,pick(GRASS));
+    const onPath=Math.abs(x)<=1&&z>=11&&z<=18;
+    if(!onPath&&rand()<0.05){
+      gv.add(x+R(-0.25,0.25),0.12,z+R(-0.25,0.25),0.2,0.24,0.2,pick(FLOWERS));
+    }
+  }
+}
+for(let i=0;i<52;i++){
+  const a=rand()*Math.PI*2,r=R(40,66),h=R(3,8);
+  gv.add(Math.cos(a)*r,h/2-1,Math.sin(a)*r,R(3,6.5),h,R(3,6.5),pick([0x517d47,0x5a8a4f,0x48713f,0x629356]));
+}
+gv.build();
+
+/* ---------------- pond: water, rim stones, lilies, reeds ---------------- */
+const wv=voxelize();
+for(let x=-GH;x<=GH;x++){
+  for(let z=-GH;z<=GH;z++){
+    const d=pondD(x,z);
+    if(d<1.04){
+      const deep=d<0.55;
+      wv.add(x,-0.66,z,1,0.72,1,deep?pick([0x3f8fc2,0x4596c9]):pick([0x5aa9d8,0x63b2df,0x54a3d2]));
+    }else if(d<1.3&&rand()<0.75){
+      wv.add(x+R(-0.2,0.2),0.06,z+R(-0.2,0.2),R(0.55,0.95),R(0.3,0.5),R(0.55,0.95),pick([0x9aa0a4,0x8b9195,0xa8adb1,0x7f868a]));
+    }
+  }
+}
+wv.add(PC.x+1.2,-0.24,PC.z-0.8,0.9,0.1,0.9,0x6fae5f);
+wv.add(PC.x-1.6,-0.24,PC.z+1.1,0.8,0.1,0.8,0x79b768);
+wv.add(PC.x-1.6,-0.1,PC.z+1.1,0.26,0.18,0.26,0xf2a6c9);
+wv.build();
+
+const rv=voxelize();
+const reedSpots=[[PC.x+PR.x*0.9,PC.z+1.2],[PC.x-PR.x*0.85,PC.z-1.6],[PC.x+1.5,PC.z-PR.z*0.95],[PC.x-2.2,PC.z+PR.z*0.8]];
+for(const spot of reedSpots){
+  for(let k=0;k<3;k++){
+    const ox=spot[0]+R(-0.3,0.3),oz=spot[1]+R(-0.3,0.3),h=R(1.2,1.9);
+    rv.add(ox,h/2,oz,0.12,h,0.12,pick([0x5d8a4a,0x69975a,0x527d42]));
+    if(rand()<0.7)rv.add(ox,h+0.18,oz,0.16,0.36,0.16,0x7a5230);
+  }
+}
+rv.build();
+
+/* ---------------- stone path ---------------- */
+const pv=voxelize();
+for(let z=12;z<=17;z++){
+  for(let x=-1;x<=1;x++){
+    if(rand()<0.92){
+      pv.add(x+R(-0.06,0.06),0.08,z+R(-0.06,0.06),R(0.9,1.0),0.16,R(0.9,1.0),pick([0xa9aeb2,0x9ba1a5,0xb3b8bc,0x8f9599]));
+    }
+  }
+}
+pv.build();
+
+/* ---------------- stone platform + steps ---------------- */
+const stv=voxelize();
+const STONE=[0x9aa0a6,0x8b9198,0xa7adb3,0x82898f,0x949a9f];
+function platLayer(half,cy){
+  for(let x=-half;x<=half;x++){
+    for(let z=-half;z<=half;z++){
+      stv.add(x,cy,z,1,1,1,pick(STONE));
+    }
+  }
+}
+platLayer(10,0.5);
+platLayer(9,1.5);
+platLayer(8,2.5);
+stv.add(0,0.5,11,6,1,1,0x9aa0a6);
+stv.add(0,1.5,10,6,1,1,0x8b9198);
+stv.add(0,2.5,9,6,1,1,0xa7adb3);
+stv.build();
+
+/* ---------------- five-story pagoda ---------------- */
+const CREAM=0xf3e9d2,WOOD=0x4a3524,TILE=0x4d5b6e,TILE2=0x3e4a5a,RAIL=0x8a4a32,DOOR=0x5d3a22,WIN=0x2c2318;
+const GOLD=0xd9a520,GOLD_MAT={emissive:0x6b4a00,emissiveIntensity:0.4};
+const pagoda=new THREE.Group();
+scene.add(pagoda);
+const widths=[9,7,6,5,4],heights=[5,4,4,4,4];
+let py=3,rb4=0;
+for(let i=0;i<5;i++){
+  const w=widths[i],h=heights[i],y=py;
+  /* walls */
+  box(w,h,w,CREAM,0,y+h/2,0,{parent:pagoda});
+  /* corner posts */
+  for(const sx of[-1,1]){
+    for(const sz of[-1,1]){
+      box(0.7,h+0.15,0.7,WOOD,sx*(w/2-0.18),y+h/2,sz*(w/2-0.18),{parent:pagoda});
+    }
+  }
+  /* windows: two per side */
+  const wy=y+h*0.56,ww=Math.min(1.3,w*0.28),wh=ww*1.15,off=w*0.26;
+  for(const s of[-1,1]){
+    box(ww,wh,0.18,WIN,-off,wy,s*(w/2+0.02),{parent:pagoda});
+    box(ww,wh,0.18,WIN,off,wy,s*(w/2+0.02),{parent:pagoda});
+    box(0.18,wh,ww,WIN,s*(w/2+0.02),wy,-off,{parent:pagoda});
+    box(0.18,wh,ww,WIN,s*(w/2+0.02),wy,off,{parent:pagoda});
+  }
+  /* door on the ground floor, facing the torii */
+  if(i===0){
+    box(2.0,3.0,0.22,DOOR,0,y+1.5,w/2+0.06,{parent:pagoda});
+    box(2.4,0.3,0.3,WOOD,0,y+3.1,w/2+0.08,{parent:pagoda});
+  }
+  /* stacked roof with upturned corners */
+  const rb=y+h-0.3;
+  const e1=w+4.6,e2=w+3.0,e3=w+1.4;
+  box(e1,0.6,e1,TILE,0,rb+0.3,0,{parent:pagoda});
+  box(e2,0.6,e2,TILE2,0,rb+0.9,0,{parent:pagoda});
+  box(e3,0.6,e3,TILE,0,rb+1.5,0,{parent:pagoda});
+  for(const sx of[-1,1]){
+    for(const sz of[-1,1]){
+      box(0.6,0.55,0.6,TILE2,sx*(e1/2+0.05),rb+0.85,sz*(e1/2+0.05),{parent:pagoda});
+      box(0.42,0.42,0.42,TILE2,sx*(e1/2+0.42),rb+1.22,sz*(e1/2+0.42),{parent:pagoda});
+    }
+  }
+  /* balcony: deck + railing around the story base */
+  const rw=w+1.9;
+  box(rw,0.22,rw,WOOD,0,y+0.11,0,{parent:pagoda});
+  const ry=y+0.95;
+  for(const s of[-1,1]){
+    box(rw,0.14,0.14,RAIL,0,ry,s*(rw/2-0.07),{parent:pagoda});
+    box(0.14,0.14,rw,RAIL,s*(rw/2-0.07),ry,0,{parent:pagoda});
+  }
+  const posts=[[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+  for(const pp of posts){
+    box(0.16,0.8,0.16,RAIL,pp[0]*(rw/2-0.08),y+0.55,pp[1]*(rw/2-0.08),{parent:pagoda});
+  }
+  py=rb+2.1;
+  if(i===4)rb4=rb;
+}
+
+/* ---------------- spire (sorin) ---------------- */
+{
+  const yTop=rb4+2.1;
+  box(2.2,0.5,2.2,TILE2,0,yTop+0.25,0,{parent:pagoda});
+  box(1.3,0.45,1.3,GOLD,0,yTop+0.7,0,{parent:pagoda,mat:GOLD_MAT});
+  const colBase=yTop+0.9;
+  box(0.42,7.6,0.42,GOLD,0,colBase+3.8,0,{parent:pagoda,mat:GOLD_MAT});
+  for(let k=0;k<6;k++){
+    const s=1.5-k*0.12;
+    box(s,0.2,s,GOLD,0,colBase+1.0+k*1.05,0,{parent:pagoda,mat:GOLD_MAT});
+  }
+  box(0.8,0.8,0.8,GOLD,0,colBase+7.9,0,{parent:pagoda,mat:GOLD_MAT});
+  box(0.5,0.5,0.5,GOLD,0,colBase+8.45,0,{parent:pagoda,mat:GOLD_MAT});
+  box(0.24,0.3,0.24,GOLD,0,colBase+8.8,0,{parent:pagoda,mat:GOLD_MAT});
+}
+
+/* ---------------- red torii gate ---------------- */
+{
+  const TORII=0xcf3a2b,TORII2=0xb53124,BLACKK=0x2b2b30;
+  const g=new THREE.Group();
+  g.position.set(0,0,18.5);
+  scene.add(g);
+  const th=7.2;
+  for(const s of[-1,1]){
+    box(0.85,th,0.85,TORII,s*3,th/2,0,{parent:g});
+    box(1.15,0.5,1.15,0x8f8f94,s*3,0.25,0,{parent:g});
+  }
+  box(8.6,0.6,0.6,TORII,0,4.7,0,{parent:g});            /* nuki */
+  box(0.6,1.5,0.5,TORII2,0,5.75,0,{parent:g});           /* gakuzuka */
+  box(8.9,0.55,0.95,TORII,0,6.65,0,{parent:g});          /* shimaki */
+  box(9.4,0.6,1.05,TORII,0,7.2,0,{parent:g});            /* kasagi */
+  box(9.7,0.28,1.15,BLACKK,0,7.62,0,{parent:g});         /* black cap */
+  for(const s of[-1,1]){
+    box(0.62,0.34,1.15,BLACKK,s*4.66,7.93,0,{parent:g}); /* upturned ends */
+  }
+}
+
+/* ---------------- stone lanterns flanking the path ---------------- */
+function lantern(x,z){
+  const g=new THREE.Group();
+  g.position.set(x,0,z);
+  scene.add(g);
+  const GLOW={emissive:0xffb347,emissiveIntensity:0.9};
+  box(1.1,0.4,1.1,0x8b9195,0,0.2,0,{parent:g});
+  box(0.42,1.15,0.42,0x9aa0a4,0,0.95,0,{parent:g});
+  box(0.95,0.28,0.95,0x8b9195,0,1.66,0,{parent:g});
+  box(0.72,0.66,0.72,0x7f868a,0,2.13,0,{parent:g});
+  box(0.76,0.4,0.2,0xffd27a,0,2.13,0.33,{parent:g,mat:GLOW});
+  box(0.76,0.4,0.2,0xffd27a,0,2.13,-0.33,{parent:g,mat:GLOW});
+  box(0.2,0.4,0.76,0xffd27a,0.33,2.13,0,{parent:g,mat:GLOW});
+  box(0.2,0.4,0.76,0xffd27a,-0.33,2.13,0,{parent:g,mat:GLOW});
+  box(1.1,0.24,1.1,0x82898d,0,2.58,0,{parent:g});
+  box(0.7,0.24,0.7,0x8b9195,0,2.82,0,{parent:g});
+  box(0.3,0.3,0.3,0x9aa0a4,0,3.05,0,{parent:g});
+}
+lantern(2.9,13.2);
+lantern(-2.9,13.2);
+
+/* ---------------- cherry blossom trees ---------------- */
+const tv=voxelize(),fv=voxelize();
+const TRUNK=[0x6b4a33,0x75543c,0x5f412c,0x7d5c42];
+const PINKS=[0xf5a8c5,0xf191b5,0xf9c0d3,0xee7fa9,0xf7b3ca,0xfbd3e0,0xef86b0];
+function addTree(tx,tz,s){
+  const th=4.3*s;
+  let px=tx,pz=tz;
+  for(let y=0;y<th;y+=0.8){
+    tv.add(px,y+0.4,pz,s*0.78,0.85,s*0.78,pick(TRUNK));
+    px+=R(-0.09,0.09);pz+=R(-0.09,0.09);
+  }
+  tv.add(tx+0.65*s,th*0.6,tz,1.1*s,0.32*s,0.32*s,pick(TRUNK));
+  tv.add(tx-0.55*s,th*0.78,tz+0.45*s,0.3*s,0.28*s,1.0*s,pick(TRUNK));
+  const cx=tx+R(-0.3,0.3),cy=th+1.55*s,cz=tz+R(-0.3,0.3),rad=3.35*s;
+  const n=Math.ceil(rad);
+  for(let gx=-n;gx<=n;gx++){
+    for(let gy=-n;gy<=n;gy++){
+      for(let gz=-n;gz<=n;gz++){
+        const d=Math.hypot(gx,gy*1.35,gz);
+        if(d>rad*(0.7+0.42*rand()))continue;
+        if(gy<-rad*0.45&&rand()<0.55)continue;
+        const sz=0.95*s*R(0.8,1.12);
+        fv.add(cx+gx*0.9+R(-0.12,0.12),cy+gy*0.82+R(-0.1,0.1),cz+gz*0.9+R(-0.12,0.12),sz,sz,sz,pick(PINKS));
+      }
+    }
+  }
+}
+addTree(13.5,-7.5,1.15);
+addTree(-9.5,-13.5,1.0);
+addTree(-15.5,1.5,0.9);
+addTree(9.5,12.5,0.95);
+addTree(-17,-8,1.05);
+tv.build();
+fv.build();
+
+/* ---------------- clouds ---------------- */
+const cv=voxelize();
+function cloud(x,y,z,s){
+  const n=3+((rand()*4)|0);
+  for(let i=0;i<n;i++){
+    cv.add(x+R(-2.5,2.5)*s,y+R(-0.4,0.4),z+R(-1.5,1.5)*s,R(2,4.5)*s,R(0.8,1.4)*s,R(1.5,3)*s,0xffffff);
+  }
+}
+cloud(-24,34,-18,1.2);
+cloud(18,37,-26,1.0);
+cloud(30,33,14,0.9);
+cloud(-8,38,26,1.1);
+cv.build({cast:false,receive:false});
+
+/* ---------------- drifting blossom petals ---------------- */
+const PN=90;
+const petals=new THREE.InstancedMesh(unitBox,mat(0xffffff),PN);
+petals.castShadow=false;
+petals.receiveShadow=false;
+petals.frustumCulled=false;
+scene.add(petals);
+const PETAL_COLORS=[0xf7b8cd,0xf39dbd,0xfbc9da,0xee86ae,0xfad0de];
+const pdata=[];
+function resetPetal(p,init){
+  const a=rand()*Math.PI*2,r=Math.sqrt(rand())*24;
+  p.x=Math.cos(a)*r;
+  p.z=Math.sin(a)*r;
+  p.y=init?R(0.5,30):R(24,34);
+  p.v=R(0.7,1.6);
+  p.ph=rand()*Math.PI*2;
+  p.f=R(0.5,1.4);
+  p.a=R(0.4,1.2);
+  p.rx=rand()*Math.PI;
+  p.rz=rand()*Math.PI;
+  p.vr=R(-1.5,1.5);
+  p.s=R(0.7,1.3);
+}
+for(let i=0;i<PN;i++){
+  const p={};
+  resetPetal(p,true);
+  pdata.push(p);
+  petals.setColorAt(i,_c.set(pick(PETAL_COLORS)));
+}
+if(petals.instanceColor)petals.instanceColor.needsUpdate=true;
+function updatePetals(dt,t){
+  for(let i=0;i<PN;i++){
+    const p=pdata[i];
+    p.y-=p.v*dt;
+    p.x+=Math.sin(t*p.f+p.ph)*p.a*dt;
+    p.z+=Math.cos(t*p.f*0.83+p.ph)*p.a*0.7*dt;
+    p.rx+=p.vr*dt;
+    p.rz+=p.vr*0.7*dt;
+    if(p.y<0.15)resetPetal(p,false);
+    _q.setFromEuler(_e.set(p.rx,p.ph+p.rx*0.3,p.rz));
+    _m.compose(_p.set(p.x,p.y,p.z),_q,_s.set(0.24*p.s,0.06*p.s,0.17*p.s));
+    petals.setMatrixAt(i,_m);
+  }
+  petals.instanceMatrix.needsUpdate=true;
+}
+
+/* ---------------- orbiting camera + loop ---------------- */
+let prevMs=performance.now();
+let ang=0.9,shadowsDone=false;
+function animate(){
+  requestAnimationFrame(animate);
+  const nowMs=performance.now();
+  const dt=Math.min((nowMs-prevMs)/1000,0.05);
+  prevMs=nowMs;
+  const t=nowMs/1000;
+  ang+=dt*0.065;
+  const orbitR=60,orbitH=27;
+  camera.position.set(Math.cos(ang)*orbitR,orbitH+Math.sin(t*0.13)*0.5,Math.sin(ang)*orbitR);
+  camera.lookAt(0,18,0);
+  updatePetals(dt,t);
+  renderer.render(scene,camera);
+  if(!shadowsDone){
+    renderer.shadowMap.autoUpdate=false;
+    shadowsDone=true;
+  }
+}
+animate();
+
+addEventListener('resize',()=>{
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth,window.innerHeight);
+});
+</script>
+</body>
+</html>
