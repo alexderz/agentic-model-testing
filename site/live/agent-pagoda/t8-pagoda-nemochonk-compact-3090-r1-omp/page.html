@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voxel Pagoda Garden</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 18%, #eff8f3 0%, #c6dfe7 48%, #a6c4d0 100%);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+// A small, deterministic voxel garden. All visible geometry is made from boxes.
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xc4dce5, 110, 220);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 220);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.setClearColor(0x000000, 0);
+document.body.appendChild(renderer.domElement);
+
+const hemi = new THREE.HemisphereLight(0xe8f5ff, 0x617c62, 1.65);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xfff1d8, 3.1);
+sun.position.set(-18, 32, 22);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -29;
+sun.shadow.camera.right = 29;
+sun.shadow.camera.top = 29;
+sun.shadow.camera.bottom = -29;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 90;
+sun.shadow.bias = -0.00035;
+sun.shadow.normalBias = 0.035;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0xb9dcff, 0.75);
+fill.position.set(20, 14, -18);
+scene.add(fill);
+
+const solids = [];
+const water = [];
+const dummy = new THREE.Object3D();
+let seed = 0x51a7c3;
+
+function random() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+function addCube(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, target = solids) {
+  target.push({ x, y, z, sx, sy, sz, color, ry, rx, rz });
+}
+
+function addBox(x, y, z, sx, sy, sz, color, target = solids) {
+  addCube(x, y, z, sx, sy, sz, color, 0, 0, 0, target);
+}
+
+function makeInstances(items, material, castShadow = true) {
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, items.length);
+  const color = new THREE.Color();
+  for (let i = 0; i < items.length; i++) {
+    const c = items[i];
+    dummy.position.set(c.x, c.y, c.z);
+    dummy.rotation.set(c.rx, c.ry, c.rz);
+    dummy.scale.set(c.sx, c.sy, c.sz);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, color.setHex(c.color));
+  }
+  mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+const solidMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.82,
+  metalness: 0.02
+});
+const waterMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.24,
+  metalness: 0.16
+});
+
+// Ground: a chunky, slightly irregular island with a mossy top.
+addBox(0, -0.85, 0, 44, 1.2, 44, 0x58765a);
+addBox(0, -0.125, 0, 42, 0.25, 42, 0x7fa66d);
+
+const grassColors = [0x86ad72, 0x91b77b, 0x759e68, 0x9abb80, 0x6e9662];
+for (let ix = -10; ix <= 10; ix++) {
+  for (let iz = -10; iz <= 10; iz++) {
+    if (random() > 0.56) {
+      const x = ix * 2 + (random() - 0.5) * 0.35;
+      const z = iz * 2 + (random() - 0.5) * 0.35;
+      const color = grassColors[Math.floor(random() * grassColors.length)];
+      addBox(x, 0.045, z, 1.82, 0.09, 1.82, color);
+    }
+  }
+}
+
+// A few low stones and grass tufts around the edge keep the island from looking flat.
+for (let i = 0; i < 34; i++) {
+  const angle = random() * Math.PI * 2;
+  const radius = 16 + random() * 5;
+  const x = Math.cos(angle) * radius;
+  const z = Math.sin(angle) * radius;
+  const h = 0.18 + random() * 0.32;
+  addBox(x, h / 2 + 0.08, z, 0.45 + random() * 0.35, h, 0.45 + random() * 0.35,
+    random() > 0.45 ? 0x829184 : 0x668b5c);
+}
+
+// Stone platform and its front steps.
+const platformTop = 1.45;
+addBox(0, 0.65, 0, 16, 1.3, 16, 0x747e7d);
+addBox(0, 1.34, 0, 15.4, 0.22, 15.4, 0x9aa19a);
+for (let i = -7; i <= 7; i += 2) {
+  addBox(i, 1.48, 7.65, 1.85, 0.12, 0.55, i % 4 === 0 ? 0xaab0a5 : 0x8e9991);
+  addBox(i, 1.48, -7.65, 1.85, 0.12, 0.55, i % 4 === 0 ? 0xaab0a5 : 0x8e9991);
+  addBox(7.65, 1.48, i, 0.55, 0.12, 1.85, i % 4 === 0 ? 0xaab0a5 : 0x8e9991);
+  addBox(-7.65, 1.48, i, 0.55, 0.12, 1.85, i % 4 === 0 ? 0xaab0a5 : 0x8e9991);
+}
+for (let i = 0; i < 4; i++) {
+  const top = 1.18 - i * 0.29;
+  addBox(0, top / 2, 8.65 + i * 0.82, 5.6 - i * 0.25, top, 0.82,
+    i % 2 ? 0x8d9690 : 0xa0a79e);
+}
+// Platform side blocks and subtle stone seams.
+for (let i = -6; i <= 6; i += 2) {
+  addBox(i, 0.65, 8.03, 1.7, 1.15, 0.18, i % 4 === 0 ? 0x667271 : 0x85908b);
+  addBox(i, 0.65, -8.03, 1.7, 1.15, 0.18, i % 4 === 0 ? 0x667271 : 0x85908b);
+}
+
+// The five-story pagoda.
+const bodyWidths = [7.2, 6.6, 6.0, 5.4, 4.8];
+const roofWidths = [10.8, 10.0, 9.2, 8.4, 7.6];
+const red = 0xb84337;
+const redDark = 0x87332e;
+const ivory = 0xf1dfbd;
+const windowDark = 0x263c46;
+const roofColors = [0x293e49, 0x354e58, 0x425d64, 0x536b70];
+let lastRoofTop = platformTop;
+
+for (let story = 0; story < 5; story++) {
+  const w = bodyWidths[story];
+  const bodyBottom = platformTop + story * 3.4;
+  const bodyCenter = bodyBottom + 1.0;
+
+  // Warm plaster walls, red posts, beams, and dark windows on every side.
+  addBox(0, bodyCenter, 0, w, 2.0, w, ivory);
+  addBox(0, bodyBottom + 0.12, 0, w + 0.24, 0.24, w + 0.24, redDark);
+  addBox(0, bodyBottom + 1.88, 0, w + 0.24, 0.24, w + 0.24, red);
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addBox(sx * (w / 2 + 0.03), bodyCenter, sz * (w / 2 + 0.03),
+        0.34, 2.12, 0.34, red);
+      addBox(sx * (w / 2 + 0.04), bodyBottom + 0.2, sz * (w / 2 + 0.04),
+        0.42, 0.22, 0.42, redDark);
+    }
+  }
+
+  // Windows are thin boxes rather than textures.
+  addBox(0, bodyBottom + 1.02, w / 2 + 0.045, w * 0.43, 1.12, 0.09, windowDark);
+  addBox(0, bodyBottom + 1.02, -w / 2 - 0.045, w * 0.43, 1.12, 0.09, windowDark);
+  addBox(w / 2 + 0.045, bodyBottom + 1.02, 0, 0.09, 1.12, w * 0.43, windowDark);
+  addBox(-w / 2 - 0.045, bodyBottom + 1.02, 0, 0.09, 1.12, w * 0.43, windowDark);
+  // Gold mullions and a small red railing give each storey a crafted silhouette.
+  addBox(0, bodyBottom + 1.02, w / 2 + 0.11, 0.12, 1.18, 0.08, 0xd5a84e);
+  addBox(0, bodyBottom + 1.02, -w / 2 - 0.11, 0.12, 1.18, 0.08, 0xd5a84e);
+  addBox(w / 2 + 0.11, bodyBottom + 1.02, 0, 0.08, 1.18, 0.12, 0xd5a84e);
+  addBox(-w / 2 - 0.11, bodyBottom + 1.02, 0, 0.08, 1.18, 0.12, 0xd5a84e);
+
+  const railY = bodyBottom + 0.34;
+  const railOffset = w / 2 + 0.42;
+  addBox(0, railY, railOffset, w + 1.0, 0.16, 0.16, red);
+  addBox(0, railY, -railOffset, w + 1.0, 0.16, 0.16, red);
+  addBox(railOffset, railY, 0, 0.16, 0.16, w + 1.0, red);
+  addBox(-railOffset, railY, 0, 0.16, 0.16, w + 1.0, red);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addBox(sx * railOffset, railY + 0.28, sz * railOffset, 0.18, 0.58, 0.18, redDark);
+    }
+  }
+
+  // Broad stepped eaves. The raised corner blocks make the characteristic upturn.
+  const rw = roofWidths[story];
+  const roofBase = bodyBottom + 2.15;
+  for (let layer = 0; layer < 4; layer++) {
+    const size = rw + 2.0 - layer * 1.0;
+    const y = roofBase + layer * 0.28 + 0.14;
+    addBox(0, y, 0, size, 0.28, size, roofColors[layer % roofColors.length]);
+  }
+  // Tiled edge accents along the lowest eave.
+  const edge = rw / 2 + 1.0;
+  for (let n = -4; n <= 4; n++) {
+    const p = n * (edge / 5);
+    addBox(p, roofBase + 0.31, edge, 0.48, 0.12, 0.34, 0x60767a);
+    addBox(p, roofBase + 0.31, -edge, 0.48, 0.12, 0.34, 0x60767a);
+    addBox(edge, roofBase + 0.31, p, 0.34, 0.12, 0.48, 0x60767a);
+    addBox(-edge, roofBase + 0.31, p, 0.34, 0.12, 0.48, 0x60767a);
+  }
+  const corner = rw / 2 + 1.12;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addBox(sx * corner, roofBase + 0.52, sz * corner, 0.72, 0.52, 0.72, 0x2b414b);
+      addBox(sx * (corner + 0.32), roofBase + 0.88, sz * (corner + 0.32),
+        0.42, 0.42, 0.42, 0x60767a);
+    }
+  }
+  // Small golden ridge ornaments.
+  addBox(0, roofBase + 1.22, 0, 0.65, 0.18, 0.65, 0xd5a84e);
+  lastRoofTop = roofBase + 1.2;
+}
+
+// A tall, ringed golden spire above the fifth roof.
+const spireBase = lastRoofTop;
+addBox(0, spireBase + 1.85, 0, 0.42, 3.7, 0.42, 0x8b6234);
+for (let i = 0; i < 6; i++) {
+  const y = spireBase + 0.45 + i * 0.58;
+  const size = 1.35 - i * 0.13;
+  addBox(0, y, 0, size, 0.18, size, i % 2 ? 0xe0b75b : 0xc99643);
+  addBox(0, y + 0.09, 0, size * 0.62, 0.08, size * 0.62, 0xf0cf78);
+}
+addBox(0, spireBase + 3.95, 0, 0.72, 0.72, 0.72, 0xe0b75b);
+addBox(0, spireBase + 4.42, 0, 0.38, 0.38, 0.38, 0xf4d77e);
+
+// Cherry blossom trees: stepped trunks, branching limbs, and voxel cloud canopies.
+const blossomPalettes = [
+  [0xf6b7c9, 0xf2a1bb, 0xffd0dc, 0xe98eae],
+  [0xf8c4d2, 0xefabc0, 0xffd9e2, 0xe79ab3],
+  [0xf3a9bf, 0xffc2d1, 0xf8d2dc, 0xdf8da8]
+];
+
+function blossomBlob(cx, cy, cz, rx, ry, rz, step, palette) {
+  const nx = Math.ceil(rx / step);
+  const ny = Math.ceil(ry / step);
+  const nz = Math.ceil(rz / step);
+  for (let ix = -nx; ix <= nx; ix++) {
+    for (let iy = -ny; iy <= ny; iy++) {
+      for (let iz = -nz; iz <= nz; iz++) {
+        const dx = ix * step;
+        const dy = iy * step;
+        const dz = iz * step;
+        const d = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) + (dz * dz) / (rz * rz);
+        if (d <= 1 && random() > 0.07) {
+          const color = palette[Math.floor(random() * palette.length)];
+          addBox(cx + dx, cy + dy, cz + dz, step * 0.96, step * 0.96, step * 0.96, color);
+        }
+      }
+    }
+  }
+}
+
+function cherryTree(x, z, scale, paletteIndex) {
+  const palette = blossomPalettes[paletteIndex % blossomPalettes.length];
+  const trunkColors = [0x69493a, 0x7b5540, 0x8c6247];
+  for (let k = 0; k < 5; k++) {
+    addBox(x, (0.42 + k * 0.72) * scale, z, 0.78 * scale, 0.78 * scale, 0.78 * scale,
+      trunkColors[k % trunkColors.length]);
+  }
+  // Branches are stepped rather than smooth cylinders.
+  addBox(x + 1.05 * scale, 3.65 * scale, z, 2.5 * scale, 0.58 * scale, 0.62 * scale, 0x765040);
+  addBox(x - 0.95 * scale, 4.12 * scale, z + 0.2 * scale, 2.2 * scale, 0.58 * scale, 0.62 * scale, 0x69493a);
+  addBox(x, 4.65 * scale, z + 1.0 * scale, 0.62 * scale, 0.58 * scale, 2.4 * scale, 0x8c6247);
+  addBox(x + 0.4 * scale, 5.0 * scale, z - 0.85 * scale, 0.62 * scale, 0.58 * scale, 2.0 * scale, 0x765040);
+
+  blossomBlob(x - 1.65 * scale, 5.75 * scale, z + 0.2 * scale,
+    2.25 * scale, 1.45 * scale, 2.0 * scale, 0.65 * scale, palette);
+  blossomBlob(x + 1.55 * scale, 6.15 * scale, z + 0.25 * scale,
+    2.15 * scale, 1.5 * scale, 2.05 * scale, 0.65 * scale, palette);
+  blossomBlob(x, 6.95 * scale, z - 1.1 * scale,
+    2.35 * scale, 1.55 * scale, 2.1 * scale, 0.65 * scale, palette);
+  blossomBlob(x + 0.2 * scale, 7.65 * scale, z + 0.25 * scale,
+    1.55 * scale, 1.1 * scale, 1.65 * scale, 0.62 * scale, palette);
+
+  // Fallen petals and tiny roots at the base.
+  for (let i = 0; i < 12; i++) {
+    const a = random() * Math.PI * 2;
+    const r = (1.0 + random() * 2.8) * scale;
+    addBox(x + Math.cos(a) * r, 0.13, z + Math.sin(a) * r,
+      0.18 * scale, 0.07, 0.18 * scale, palette[i % palette.length]);
+  }
+}
+
+cherryTree(-12.2, -5.2, 1.0, 0);
+cherryTree(11.0, -8.0, 1.08, 1);
+cherryTree(-13.0, 5.8, 0.86, 2);
+
+// Pond: irregular blue voxel tiles, stone edging, lily pads, and highlights.
+const pondX = -7.0;
+const pondZ = 9.0;
+const waterColors = [0x4b9fb5, 0x65b6c7, 0x3d8da9, 0x82c8d2, 0x559eb8];
+for (let ix = -5; ix <= 5; ix++) {
+  for (let iz = -4; iz <= 4; iz++) {
+    const d = (ix * ix) / 25 + (iz * iz) / 12.25;
+    if (d <= 1) {
+      const x = pondX + ix * 1.02;
+      const z = pondZ + iz * 1.02;
+      addBox(x, 0.075, z, 1.04, 0.15, 1.04, 0x316f82, water);
+      addBox(x, 0.18, z, 1.0, 0.12, 1.0,
+        waterColors[Math.floor(random() * waterColors.length)], water);
+      if (d > 0.62) {
+        addBox(x, 0.26, z, 0.72, 0.28, 0.72,
+          random() > 0.5 ? 0x87918a : 0x737f79);
+      }
+    }
+  }
+}
+// Lily pads and small blossoms.
+for (const [lx, lz] of [[-2, 1], [1, -1], [3, 2], [-3, -2]]) {
+  addBox(pondX + lx * 1.02, 0.29, pondZ + lz * 1.02, 0.72, 0.08, 0.72, 0x5c9b68);
+  addBox(pondX + lx * 1.02 + 0.18, 0.39, pondZ + lz * 1.02, 0.22, 0.18, 0.22, 0xf4b4c8);
+}
+for (let i = 0; i < 14; i++) {
+  const ix = Math.floor(random() * 7) - 3;
+  const iz = Math.floor(random() * 5) - 2;
+  if ((ix * ix) / 25 + (iz * iz) / 12.25 < 0.7) {
+    addBox(pondX + ix * 1.02, 0.27, pondZ + iz * 1.02, 0.28, 0.05, 0.18, 0xc4edf0, water);
+  }
+}
+
+// Red torii gate, built in local coordinates so it can face the garden naturally.
+function torii(x, z, rotation) {
+  const c = Math.cos(rotation);
+  const s = Math.sin(rotation);
+  function gateCube(lx, ly, lz, sx, sy, sz, color) {
+    const wx = x + lx * c + lz * s;
+    const wz = z - lx * s + lz * c;
+    addCube(wx, ly, wz, sx, sy, sz, color, rotation);
+  }
+  for (const side of [-1, 1]) {
+    gateCube(side * 1.45, 2.55, 0, 0.68, 5.1, 0.68, 0xc84638);
+    gateCube(side * 1.45, 0.22, 0, 0.9, 0.44, 0.9, 0x7b8580);
+    gateCube(side * 1.45, 4.85, 0, 0.82, 0.28, 0.82, 0x913329);
+  }
+  gateCube(0, 5.28, 0, 5.35, 0.62, 0.82, 0xd94b3d);
+  gateCube(0, 4.35, 0, 4.55, 0.34, 0.68, 0xb73d32);
+  gateCube(0, 5.72, 0, 4.9, 0.22, 0.72, 0x8f302b);
+  for (const side of [-1, 1]) {
+    gateCube(side * 2.68, 5.65, 0, 0.62, 0.62, 0.82, 0xd94b3d);
+    gateCube(side * 2.98, 5.94, 0, 0.36, 0.36, 0.62, 0xb73d32);
+  }
+  gateCube(0, 3.55, 0, 0.42, 1.25, 0.42, 0x9e352e);
+}
+torii(8.0, 8.0, -0.12);
+
+// Stepping stones lead from the pagoda toward the gate and pond.
+const pathStones = [
+  [1.8, 11.4], [3.4, 11.0], [5.0, 10.6], [6.6, 10.2],
+  [-2.0, 12.0], [-3.8, 12.5], [-5.4, 12.8], [-7.0, 13.0]
+];
+for (let i = 0; i < pathStones.length; i++) {
+  const [x, z] = pathStones[i];
+  addBox(x, 0.13, z, 1.25, 0.22, 1.05, i % 2 ? 0x9aa29a : 0xb0b3a6);
+}
+
+// Two tiny stone lanterns add scale without introducing non-cube geometry.
+function stoneLantern(x, z) {
+  addBox(x, 0.25, z, 1.2, 0.5, 1.2, 0x7c8982);
+  addBox(x, 1.0, z, 0.42, 1.5, 0.42, 0x929c91);
+  addBox(x, 1.85, z, 1.0, 0.25, 1.0, 0x7c8982);
+  addBox(x, 2.25, z, 0.62, 0.62, 0.62, 0xf2cf82);
+  addBox(x, 2.72, z, 1.15, 0.25, 1.15, 0x6f7d76);
+  addBox(x, 3.02, z, 0.35, 0.35, 0.35, 0x8f9b8e);
+}
+stoneLantern(-5.4, 5.7);
+stoneLantern(5.5, -5.7);
+
+// Build the static instanced meshes once.
+makeInstances(solids, solidMaterial);
+makeInstances(water, waterMaterial, false);
+
+// Animated petals are a separate small instanced mesh so they can drift and rotate.
+const petalCount = 38;
+const petalMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.72,
+  metalness: 0
+});
+const petalMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), petalMaterial, petalCount);
+petalMesh.castShadow = true;
+petalMesh.receiveShadow = true;
+petalMesh.frustumCulled = false;
+scene.add(petalMesh);
+
+const treeOrigins = [
+  { x: -12.2, z: -5.2 },
+  { x: 11.0, z: -8.0 },
+  { x: -13.0, z: 5.8 }
+];
+const petalColors = [0xf7b6c9, 0xffd0dc, 0xef9eb8, 0xffc2d1];
+const petals = [];
+for (let i = 0; i < petalCount; i++) {
+  const origin = treeOrigins[i % treeOrigins.length];
+  const a = random() * Math.PI * 2;
+  const r = 1.2 + random() * 3.0;
+  petals.push({
+    x: origin.x + Math.cos(a) * r,
+    z: origin.z + Math.sin(a) * r,
+    y: 1.0 + random() * 8.0,
+    speed: 0.32 + random() * 0.42,
+    phase: random() * Math.PI * 2,
+    spin: 0.5 + random() * 1.4,
+    size: 0.17 + random() * 0.13,
+    color: petalColors[i % petalColors.length]
+  });
+  petalMesh.setColorAt(i, new THREE.Color(petals[i].color));
+}
+petalMesh.instanceColor.needsUpdate = true;
+
+function updatePetals(time, delta) {
+  for (let i = 0; i < petals.length; i++) {
+    const p = petals[i];
+    p.y -= delta * p.speed;
+    if (p.y < 0.18) {
+      p.y = 6.5 + random() * 2.5;
+    }
+    const x = p.x + Math.sin(time * 0.72 + p.phase) * 0.48;
+    const z = p.z + Math.cos(time * 0.54 + p.phase) * 0.34;
+    dummy.position.set(x, p.y, z);
+    dummy.rotation.set(time * p.spin + p.phase, p.phase + time * 0.32, time * p.spin * 0.7);
+    dummy.scale.set(p.size, p.size * 0.32, p.size * 0.78);
+    dummy.updateMatrix();
+    petalMesh.setMatrixAt(i, dummy.matrix);
+  }
+  petalMesh.instanceMatrix.needsUpdate = true;
+}
+
+let lastFrameTime = performance.now();
+let elapsed = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const delta = Math.min((now - lastFrameTime) / 1000, 0.05);
+  lastFrameTime = now;
+  elapsed += delta;
+  const angle = 0.72 + elapsed * 0.045;
+  const radius = 66;
+  camera.position.set(Math.sin(angle) * radius, 38, Math.cos(angle) * radius);
+  camera.lookAt(0, 0.0, 0);
+  updatePetals(elapsed, delta);
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
