@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxel Pagoda</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#a5d8f3;}
+  canvas{display:block;}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- deterministic rng ----------
+let seed = 20261221;
+function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+
+// ---------- palette ----------
+const SKY = 0xa5d8f3;
+const C = {
+  grass1:0x7cb356, grass2:0x74aa4f, grass3:0x86bd5f, grassDry:0x9db45e,
+  path1:0x9aa0a6, path2:0x8b9198,
+  stone1:0x949aa1, stone2:0x868c93, stone3:0xa1a6ac,
+  wall1:0xf3e9d2, wall2:0xe9dcc0,
+  wood:0x4f382a, woodMid:0x6b4a32, rail:0x8f3226,
+  tile:0x46516a, tile2:0x535f78, gold:0xe0b13e, goldTip:0xf2ce5e,
+  spireD:0x3c414b,
+  trunk1:0x6e4a2f, trunk2:0x5f3f28,
+  pink1:0xffb3c8, pink2:0xffc4d4, pink3:0xff9fba, pink4:0xffd3de, pink5:0xffeef3,
+  water1:0x4da3d8, water2:0x5fb0e0, water3:0x4093c9,
+  sand1:0xd8c48e, sand2:0xcbb67f,
+  lily:0x7cc45e,
+  torii:0xd6402e, toriiDark:0xb23220,
+  lanternLight:0xffd27a,
+  cloud:0xffffff
+};
+const PINKS = [C.pink1, C.pink2, C.pink3, C.pink4, C.pink5];
+
+// ---------- voxel buffer ----------
+const vox = [];
+function add(x, y, z, c){ vox.push(x, y, z, c); }
+
+function perimeter(hw){
+  const pts = [];
+  for (let i = -hw; i <= hw; i++){ pts.push([i, -hw], [i, hw]); }
+  for (let j = -hw + 1; j <= hw - 1; j++){ pts.push([-hw, j], [hw, j]); }
+  return pts;
+}
+
+// ---------- ground, pond, path ----------
+const G = 32; // ground extends -G..G
+const PC = { x: -11, z: 11, rx: 5, rz: 4 }; // pond
+for (let x = -G; x <= G; x++){
+  for (let z = -G; z <= G; z++){
+    const pdx = (x - PC.x) / PC.rx, pdz = (z - PC.z) / PC.rz;
+    const pd = pdx * pdx + pdz * pdz;
+    if (pd <= 1){
+      const r = rnd();
+      add(x, 0, z, r < 0.2 ? C.water3 : (r < 0.75 ? C.water1 : C.water2));
+      continue;
+    }
+    if (pd <= 1.5){
+      add(x, 0, z, rnd() < 0.5 ? C.sand1 : C.sand2);
+      continue;
+    }
+    if (Math.abs(x) <= 1 && z >= 9 && z <= 15){
+      add(x, 0, z, rnd() < 0.5 ? C.path1 : C.path2);
+      continue;
+    }
+    const r = rnd();
+    let c = C.grass1;
+    if (r < 0.25) c = C.grass2; else if (r < 0.45) c = C.grass3; else if (r < 0.48) c = C.grassDry;
+    add(x, 0, z, c);
+  }
+}
+// lily pads
+add(-12, 0, 10, C.lily); add(-9, 0, 12, C.lily); add(-13, 0, 13, C.lily);
+// pond stones
+const pondStones = [[-16,14],[-6,8],[-13,15],[-8,15],[-15,7]];
+for (const [sx, sz] of pondStones){
+  add(sx, 1, sz, rnd() < 0.5 ? C.stone2 : C.stone3);
+  if (rnd() < 0.5) add(sx + 1, 1, sz, C.stone1);
+}
+
+// ---------- stone platform ----------
+for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++){
+  const r = rnd();
+  add(x, 1, z, r < 0.3 ? C.stone2 : (r < 0.8 ? C.stone1 : C.stone3));
+}
+for (let x = -7; x <= 7; x++) for (let z = -7; z <= 7; z++){
+  const r = rnd();
+  add(x, 2, z, r < 0.3 ? C.stone1 : (r < 0.8 ? C.stone3 : C.stone2));
+}
+// front steps
+for (let x = -2; x <= 2; x++) add(x, 1, 9, C.stone2);
+
+// ---------- five-story pagoda ----------
+const B = [5, 5, 4, 4, 3];       // body half widths
+const Y0 = [3, 9, 15, 21, 27];   // body base y
+const Rf = [7, 7, 6, 6, 5];      // roof eave half widths
+const Tf = [5, 4, 4, 3, 2];      // roof top plateau half widths
+
+for (let s = 0; s < 5; s++){
+  const b = B[s], y0 = Y0[s];
+  // walls (shell) with dark corner posts and top band
+  for (let dy = 0; dy < 4; dy++){
+    const y = y0 + dy;
+    for (const [x, z] of perimeter(b)){
+      const corner = Math.abs(x) === b && Math.abs(z) === b;
+      let c;
+      if (corner || dy === 3) c = C.wood;
+      else c = rnd() < 0.12 ? C.wall2 : C.wall1;
+      add(x, y, z, c);
+    }
+  }
+  // balcony: floor ring, posts, rail ring
+  const bb = b + 1;
+  const per = perimeter(bb);
+  per.forEach(([x, z], i) => {
+    add(x, y0, z, C.woodMid);          // floor
+    add(x, y0 + 2, z, C.rail);         // rail
+    if (i % 3 === 0) add(x, y0 + 1, z, C.wood); // posts
+  });
+}
+
+// roofs: shrinking rings, upturned golden corners on the eave layer
+function addRoof(s){
+  const R = Rf[s], T = Tf[s], y0 = Y0[s] + 4;
+  for (let hw = R; hw >= T; hw--){
+    const y = y0 + (R - hw);
+    if (hw === T){
+      for (let x = -hw; x <= hw; x++) for (let z = -hw; z <= hw; z++) add(x, y, z, C.tile2);
+    } else {
+      for (const [px, pz] of perimeter(hw)){
+        let lift = 0;
+        if (hw === R){
+          const d = Math.max(Math.abs(px), Math.abs(pz)) === hw
+            ? hw - Math.min(Math.abs(px), Math.abs(pz)) : 99;
+          if (d <= 1) lift = 1; // eave curls up near corners
+        }
+        add(px, y + lift, pz, C.tile);
+      }
+      if (hw === R){
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]){
+          add(sx * (R + 1), y + 1, sz * (R + 1), C.gold);
+          add(sx * (R + 1), y + 2, sz * (R + 1), C.goldTip);
+        }
+      }
+    }
+  }
+}
+for (let s = 0; s < 5; s++) addRoof(s);
+
+// spire (SORIN)
+for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) add(x, 35, z, C.spireD);
+for (let y = 36; y <= 41; y++) add(0, y, 0, C.spireD);
+for (const y of [37, 38, 39]) for (const [x, z] of perimeter(1)) add(x, y, z, C.gold);
+add(0, 42, 0, C.gold);
+add(0, 43, 0, C.goldTip);
+
+// ---------- cherry blossom trees ----------
+function tree(tx, tz){
+  const h = 5 + Math.floor(rnd() * 2);
+  for (let y = 1; y <= h; y++) add(tx, y, tz, rnd() < 0.5 ? C.trunk1 : C.trunk2);
+  if (rnd() < 0.7) add(tx + 1, h - 1, tz, C.trunk2); // small branch stub
+  const cy = h + 2;
+  const r = 3.2 + rnd() * 0.8;
+  const rIn = (r - 1.5) * (r - 1.5);
+  for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) for (let z = -4; z <= 4; z++){
+    const d2 = x * x + y * y * 1.2 + z * z;
+    if (d2 > r * r) continue;
+    if (d2 > rIn && rnd() < 0.18) continue; // ragged edge
+    add(tx + x, cy + y, tz + z, PINKS[Math.floor(rnd() * PINKS.length)]);
+  }
+}
+tree(-16, 8); tree(14, 12); tree(-12, -12); tree(16, -10);
+
+// ---------- red torii gate ----------
+const TZ = 16;
+for (const px of [-3, 3]){
+  add(px, 1, TZ, C.toriiDark);
+  for (let y = 2; y <= 7; y++) add(px, y, TZ, C.torii);
+}
+for (let x = -4; x <= 4; x++) if (Math.abs(x) !== 3) add(x, 5, TZ, C.torii); // nuki (lower beam)
+add(0, 6, TZ, C.torii); add(0, 7, TZ, C.torii); // gakuzuka (center strut)
+for (let x = -4; x <= 4; x++) add(x, 8, TZ, C.torii); // kasagi (top beam)
+add(-5, 9, TZ, C.torii); add(5, 9, TZ, C.torii); // upturned tips
+
+// ---------- stone lanterns ----------
+function lantern(lx, lz){
+  add(lx, 1, lz, C.stone2);
+  add(lx, 2, lz, C.stone1);
+  add(lx, 3, lz, C.lanternLight);
+  add(lx, 4, lz, C.stone2);
+  add(lx + 1, 4, lz, C.stone2); add(lx - 1, 4, lz, C.stone2);
+  add(lx, 4, lz + 1, C.stone2); add(lx, 4, lz - 1, C.stone2);
+  add(lx, 5, lz, C.stone3);
+}
+lantern(-4, 12); lantern(4, 12);
+
+// ---------- clouds ----------
+function cloud(cx, cy, cz){
+  for (let x = -4; x <= 4; x++) for (let y = 0; y <= 2; y++) for (let z = -2; z <= 2; z++){
+    const d = (x / 4.6) * (x / 4.6) + (y / 1.7) * (y / 1.7) + (z / 2.3) * (z / 2.3);
+    if (d <= 1 && !(y === 2 && rnd() < 0.5)) add(cx + x, cy + y, cz + z, C.cloud);
+  }
+}
+cloud(-19, 27, -14); cloud(17, 29, 9); cloud(-5, 26, 19); cloud(21, 28, -17);
+
+// ---------- build instanced mesh ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 78, 104);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 400);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+
+// lights
+const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x7a9a5a, 1.15);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff2d9, 2.1);
+sun.position.set(38, 55, 24);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -50; sun.shadow.camera.right = 50;
+sun.shadow.camera.top = 50; sun.shadow.camera.bottom = -50;
+sun.shadow.camera.near = 10; sun.shadow.camera.far = 160;
+sun.shadow.bias = -0.0002;
+sun.shadow.normalBias = 0.5;
+scene.add(sun);
+scene.add(sun.target);
+
+// voxels -> one InstancedMesh
+const nVox = vox.length / 4;
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const boxMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const mesh = new THREE.InstancedMesh(boxGeo, boxMat, nVox);
+{
+  const m4 = new THREE.Matrix4();
+  const col = new THREE.Color();
+  for (let i = 0; i < nVox; i++){
+    m4.makeTranslation(vox[i * 4], vox[i * 4 + 1], vox[i * 4 + 2]);
+    mesh.setMatrixAt(i, m4);
+    mesh.setColorAt(i, col.setHex(vox[i * 4 + 3]));
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+mesh.castShadow = true;
+mesh.receiveShadow = true;
+mesh.frustumCulled = false;
+scene.add(mesh);
+
+// ---------- blossom petals ----------
+const NP = 150;
+const petalGeo = new THREE.BoxGeometry(0.26, 0.07, 0.18);
+const petalMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const petals = new THREE.InstancedMesh(petalGeo, petalMat, NP);
+petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+petals.frustumCulled = false;
+petals.castShadow = false;
+petals.receiveShadow = false;
+{
+  const col = new THREE.Color();
+  for (let i = 0; i < NP; i++){
+    petals.setColorAt(i, col.setHex(PINKS[Math.floor(Math.random() * PINKS.length)]));
+  }
+  if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+}
+scene.add(petals);
+
+const P = [];
+for (let i = 0; i < NP; i++){
+  P.push({
+    x: -22 + Math.random() * 44,
+    z: -22 + Math.random() * 44,
+    y: 2 + Math.random() * 24,
+    sp: 1.1 + Math.random() * 1.7,
+    ph: Math.random() * Math.PI * 2,
+    amp: 0.6 + Math.random() * 1.2,
+    rx: Math.random() * Math.PI,
+    ry: Math.random() * Math.PI,
+    sx: 0.6 + Math.random() * 1.6,
+    sy: 0.6 + Math.random() * 1.6
+  });
+}
+
+const _m4 = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3(1, 1, 1);
+
+function updatePetals(t, dt){
+  for (let i = 0; i < NP; i++){
+    const p = P[i];
+    p.y -= p.sp * dt;
+    if (p.y < 0.4){
+      p.y = 20 + Math.random() * 12;
+      p.x = -22 + Math.random() * 44;
+      p.z = -22 + Math.random() * 44;
+    }
+    const x = p.x + Math.sin(t * 0.8 + p.ph) * p.amp;
+    const z = p.z + Math.cos(t * 0.6 + p.ph * 1.7) * p.amp * 0.7;
+    _e.set(p.rx + t * p.sx, p.ry + t * p.sy, 0);
+    _q.setFromEuler(_e);
+    _p.set(x, p.y, z);
+    _m4.compose(_p, _q, _s);
+    petals.setMatrixAt(i, _m4);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- animation ----------
+let shadowsDone = false;
+let elapsed = 0;
+let lastT = performance.now() / 1000;
+
+function draw(t, dt){
+  const a = 0.6 + t * 0.1; // slow orbit
+  const R = 68;
+  camera.position.set(Math.sin(a) * R, 30 + Math.sin(t * 0.13) * 1.5, Math.cos(a) * R);
+  camera.lookAt(0, 16, 0);
+  updatePetals(t, dt);
+  renderer.render(scene, camera);
+  if (!shadowsDone){ shadowsDone = true; renderer.shadowMap.autoUpdate = false; }
+}
+
+function animate(){
+  requestAnimationFrame(animate);
+  const now = performance.now() / 1000;
+  let dt = now - lastT;
+  lastT = now;
+  if (dt > 0.1) dt = 0.1;
+  elapsed += dt;
+  draw(elapsed, dt);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  draw(elapsed, 0);
+});
+
+animate();
+</script>
+</body>
+</html>
