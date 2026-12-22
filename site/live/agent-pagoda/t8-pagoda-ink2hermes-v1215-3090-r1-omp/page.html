@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Japanese Pagoda</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #b8dce8; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(1);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xaed4e6);
+scene.fog = new THREE.Fog(0xaed4e6, 55, 110);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 300);
+
+// ---------- lights ----------
+const hemi = new THREE.HemisphereLight(0xdcefff, 0x5d7a52, 0.58);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.05);
+sun.position.set(26, 27, 5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 4;
+sun.shadow.camera.far = 90;
+sun.shadow.camera.left = -34;
+sun.shadow.camera.right = 34;
+sun.shadow.camera.top = 34;
+sun.shadow.camera.bottom = -34;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.02;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0xbfd8ff, 0.28);
+fill.position.set(-18, 12, -16);
+scene.add(fill);
+
+// ---------- voxel geometry accumulator ----------
+const geoms = [];
+function addBox(x, y, z, w, h, d, color, jitter = 0.0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const c = new THREE.Color(color);
+  if (jitter > 0) {
+    const f = 1 + (Math.random() * 2 - 1) * jitter;
+    c.multiplyScalar(f);
+  }
+  const n = g.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i*3] = c.r; arr[i*3+1] = c.g; arr[i*3+2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  g.translate(x, y, z);
+  geoms.push(g);
+}
+
+const GRASS = 0x5da85f, STONE = 0x9aa0a8, STONE_L = 0xb3b8bf, CREAM = 0xf0e2c4,
+      SLATE = 0x33404e, RED = 0xa8342c, GOLD = 0xe0b34e, TRUNK = 0x6a4527,
+      WATER = 0x4b8fb5, LILAC_REED = 0x3d3d4d;
+const PINKS = [0xf6c6d9, 0xf2a8c1, 0xf9d7e3, 0xef9dbe];
+
+// ---------- ground ----------
+addBox(0, -1, 0, 74, 2, 74, GRASS, 0.05);
+// voxel grass patches
+for (let i = 0; i < 46; i++) {
+  const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 24;
+  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const s = 0.9 + Math.random() * 1.6;
+  addBox(x, 0.07, z, s, 0.14, s, Math.random() < 0.5 ? 0x57a15a : 0x68b364, 0.08);
+}
+
+// ---------- stone platform ----------
+addBox(0, 0.4, 0, 17.5, 0.8, 17.5, STONE, 0.06);
+addBox(0, 1.15, 0, 13.5, 0.7, 13.5, STONE_L, 0.06);
+addBox(0, 1.56, 0, 12.2, 0.14, 12.2, 0xcfc8b4, 0.05); // slab top
+
+// stone balustrade corners on platform
+for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+  addBox(sx * 6.1, 2.0, sz * 6.1, 0.9, 0.9, 0.9, STONE, 0.05);
+  addBox(sx * 6.1, 2.55, sz * 6.1, 0.6, 0.24, 0.6, STONE_L, 0.05);
+}
+
+// ---------- pagoda ----------
+const pagoda = new THREE.Group();
+const BASE_Y = 1.63;
+
+function buildPagoda() {
+  const storyH = 2.15;
+  const totalStories = 5;
+  let y = BASE_Y;
+  for (let i = 0; i < totalStories; i++) {
+    const bodySize = 8.6 - i * 1.05;
+    const bodyH = storyH;
+    // body
+    addBox(0, y + bodyH / 2, 0, bodySize, bodyH, bodySize, CREAM, 0.05);
+    // red valance band under roof
+    addBox(0, y + bodyH - 0.14, 0, bodySize + 0.22, 0.3, bodySize + 0.22, RED, 0.05);
+    // roof: three stacked slabs
+    const roofBase = y + bodyH + 0.06;
+    for (let j = 0; j < 3; j++) {
+      const w = bodySize + 0.85 + j * 1.12;
+      addBox(0, roofBase + 0.17 + j * 0.34, 0, w, 0.34, w, SLATE, 0.06);
+    }
+    const roofTop = roofBase + 0.34 * 3 + 0.05;
+    // upturned corner tips
+    const cornerW = bodySize + 0.85;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const cx = sx * (cornerW / 2 - 0.28), cz = sz * (cornerW / 2 - 0.28);
+      addBox(cx, roofBase + 0.42, cz, 0.52, 0.5, 0.52, SLATE, 0.08);
+      addBox(cx, roofBase + 0.78, cz, 0.34, 0.32, 0.34, SLATE, 0.08);
+    }
+    // edge mid tip cubes
+    for (const dir of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const mx = dir[0] * (cornerW / 2 - 0.28), mz = dir[1] * (cornerW / 2 - 0.28);
+      addBox(mx, roofBase + 0.38, mz, 0.42, 0.42, 0.42, SLATE, 0.08);
+    }
+    // windows on all four faces
+    const winSize = 1.55 - i * 0.08;
+    for (let f = 0; f < 4; f++) {
+      const ang = f * Math.PI / 2;
+      const dx = Math.sin(ang), dz = Math.cos(ang);
+      const px = dx * (bodySize / 2 + 0.07), pz = dz * (bodySize / 2 + 0.07);
+      const m = new THREE.Matrix4().makeRotationY(ang);
+      const g = new THREE.BoxGeometry(winSize, 1.35, 0.16);
+      const c = new THREE.Color(0x2e2a3a); const n = g.attributes.position.count;
+      const arr = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) { arr[k*3]=c.r; arr[k*3+1]=c.g; arr[k*3+2]=c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      g.applyMatrix4(m); g.translate(px, y + bodyH / 2 + 0.1, pz);
+      geoms.push(g);
+      // gold mullions
+      const gm = new THREE.BoxGeometry(0.14, 1.1, 0.2);
+      const gc = new THREE.Color(GOLD); const gn = gm.attributes.position.count;
+      const ga = new Float32Array(gn * 3);
+      for (let k = 0; k < gn; k++) { ga[k*3]=gc.r; ga[k*3+1]=gc.g; ga[k*3+2]=gc.b; }
+      gm.setAttribute('color', new THREE.BufferAttribute(ga, 3));
+      gm.applyMatrix4(m); gm.translate(px, y + bodyH / 2 + 0.1, pz);
+      geoms.push(gm);
+      const hm = new THREE.BoxGeometry(winSize * 0.7, 0.14, 0.2);
+      const hmGeoms = hm.attributes.position.count;
+      const ha = new Float32Array(hmGeoms * 3);
+      for (let k = 0; k < hmGeoms; k++) { ha[k*3]=gc.r; ha[k*3+1]=gc.g; ha[k*3+2]=gc.b; }
+      hm.setAttribute('color', new THREE.BufferAttribute(ha, 3));
+      hm.applyMatrix4(m); hm.translate(px, y + bodyH / 2 + 0.1, pz);
+      geoms.push(hm);
+    }
+    y = roofTop;
+  }
+
+  // ---- spire ----
+  const spireY = y - 0.0;
+  addBox(0, spireY + 0.55, 0, 0.9, 1.1, 0.9, GOLD, 0.05);
+  addBox(0, spireY + 1.25, 0, 1.7, 0.22, 1.7, SLATE, 0.05);
+  addBox(0, spireY + 1.6, 0, 1.15, 0.22, 1.15, GOLD, 0.05);
+  addBox(0, spireY + 1.92, 0, 0.7, 0.22, 0.7, SLATE, 0.05);
+  addBox(0, spireY + 2.22, 0, 0.42, 0.24, 0.42, GOLD, 0.05);
+  addBox(0, spireY + 2.62, 0, 0.2, 0.44, 0.2, GOLD, 0.05);
+}
+
+buildPagoda();
+
+// ---------- cherry blossom trees ----------
+function tree(x, z, scale = 1) {
+  const s = scale;
+  // trunk: stacked brown cubes with slight offsets
+  addBox(x, 0.7 * s, z, 0.85 * s, 1.4 * s, 0.85 * s, TRUNK, 0.1);
+  addBox(x + 0.22 * s, 1.85 * s, z + 0.08 * s, 0.66 * s, 1.5 * s, 0.66 * s, TRUNK, 0.1);
+  addBox(x + 0.35 * s, 3.0 * s, z - 0.1 * s, 0.5 * s, 1.1 * s, 0.5 * s, TRUNK, 0.1);
+  // branch cubes
+  addBox(x - 0.85 * s, 1.9 * s, z + 0.35 * s, 0.45 * s, 0.45 * s, 0.95 * s, TRUNK, 0.1);
+  addBox(x + 0.95 * s, 2.3 * s, z - 0.3 * s, 0.95 * s, 0.42 * s, 0.45 * s, TRUNK, 0.1);
+  // canopy blob: layered cubes with jitter
+  const cy = 4.4 * s;
+  const layers = [
+    { r: 1.9, n: 4, y: 0.0 },
+    { r: 1.5, n: 3, y: 0.85 },
+    { r: 1.0, n: 2, y: 1.6 },
+    { r: 0.45, n: 1, y: 2.2 }
+  ];
+  for (const L of layers) {
+    const count = L.r >= 1.5 ? 9 : L.r >= 1.0 ? 6 : 3;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.8;
+      const rr = L.r * (0.35 + Math.random() * 0.6);
+      const bx = x + 0.35 * s + Math.cos(a) * rr * s;
+      const bz = z - 0.05 * s + Math.sin(a) * rr * s;
+      const by = cy + L.y * s + Math.random() * 0.35 * s;
+      const sz = (0.75 + Math.random() * 0.45) * s;
+      addBox(bx, by, bz, sz, sz * 0.82, sz, PINKS[(Math.random() * PINKS.length) | 0], 0.07);
+    }
+    // centre cube
+    addBox(x + 0.35 * s, cy + L.y * s, z - 0.05 * s, 0.95 * s, 0.85 * s, 0.95 * s,
+           PINKS[(Math.random() * PINKS.length) | 0], 0.07);
+  }
+}
+tree(-11.5, -4.5, 1.25);
+tree(11.5, -5.5, 1.05);
+tree(-12.5, 2.5, 0.95);
+
+// ---------- pond ----------
+const pondX = 8.6, pondZ = 5.6;
+addBox(pondX, 0.1, pondZ, 6.6, 0.34, 4.6, 0x38566b, 0.04);           // stone rim base
+addBox(pondX, 0.22, pondZ, 5.9, 0.3, 3.9, WATER, 0.07);              // water
+addBox(pondX - 0.9, 0.28, pondZ - 0.6, 1.7, 0.14, 1.1, 0x59a3c8, 0.05); // glint
+// lily pads
+addBox(pondX - 1.6, 0.42, pondZ + 0.9, 0.9, 0.1, 0.9, 0x3f7d46, 0.06);
+addBox(pondX + 1.4, 0.42, pondZ - 1.0, 1.1, 0.1, 0.8, 0x47904e, 0.06);
+addBox(pondX + 0.4, 0.42, pondZ + 1.1, 0.8, 0.1, 0.8, 0x3f7d46, 0.06);
+// small rock
+addBox(pondX + 3.9, 0.35, pondZ + 1.6, 0.9, 0.6, 0.7, STONE, 0.1);
+addBox(pondX - 3.8, 0.28, pondZ - 1.5, 0.7, 0.45, 0.8, STONE_L, 0.1);
+
+// ---------- torii gate ----------
+const toriiX = -8.2, toriiZ = 9.0;
+const toriiAng = Math.atan2(-toriiX, -toriiZ); // face toward origin
+const tGroup = { x: toriiX, z: toriiZ };
+function toriiBox(x, y, z, w, h, d, color) {
+  // boxes axis aligned but rotated: use temporary matrices via geometry rotation
+  const g = new THREE.BoxGeometry(w, h, d);
+  const c = new THREE.Color(color); const n = g.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i*3]=c.r; arr[i*3+1]=c.g; arr[i*3+2]=c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  g.rotateY(toriiAng);
+  g.translate(toriiX + x * Math.cos(toriiAng) + z * Math.sin(toriiAng), y, tGroup.z - x * Math.sin(toriiAng) + z * Math.cos(toriiAng));
+  geoms.push(g);
+}
+// torii: two pillars, top lintel (kasagi) with slight rise, center beam (nuki)
+toriiBox(0, 0.35, 0, 3.4, 0.7, 1.35, STONE, 0x9aa0a8); // base slab
+toriiBox(-1.15, 1.95, 0, 0.55, 2.6, 0.55, 0xc4392a);
+toriiBox(1.15, 1.95, 0, 0.55, 2.6, 0.55, 0xc4392a);
+toriiBox(-1.15, 3.35, 0, 0.75, 0.35, 0.7, 0xc4392a); // pillar collars
+toriiBox(1.15, 3.35, 0, 0.75, 0.35, 0.7, 0xc4392a);
+toriiBox(0, 3.85, 0, 3.6, 0.3, 0.95, 0xc4392a);      // nuki
+toriiBox(0, 4.35, 0, 4.3, 0.38, 1.25, 0xc4392a);     // kasagi
+toriiBox(0, 4.68, 0, 4.6, 0.2, 1.45, 0xd8452f);      // top cap
+toriiBox(0, 4.05, 0, 0.6, 0.9, 0.6, 0xc4392a);       // center strut
+
+// ---------- path from torii to platform ----------
+const pathStart = new THREE.Vector2(toriiX, toriiZ), pathEnd = new THREE.Vector2(0, 0);
+const pathDir = pathEnd.clone().sub(pathStart).normalize();
+const pathLen = pathStart.distanceTo(pathEnd);
+for (let d = 2.2; d < pathLen - 8.6; d += 1.55) {
+  const px = pathStart.x + pathDir.x * d, pz = pathStart.y + pathDir.y * d;
+  addBox(px + (Math.random() - 0.5) * 0.4, 0.07, pz + (Math.random() - 0.5) * 0.4,
+         1.05, 0.14, 0.85, 0xd6c9a3, 0.08);
+}
+
+// ---------- stone lanterns flanking path ----------
+function lantern(x, z) {
+  addBox(x, 0.25, z, 0.8, 0.5, 0.8, STONE, 0.06);
+  addBox(x, 0.85, z, 0.45, 0.8, 0.45, STONE_L, 0.06);
+  addBox(x, 1.45, z, 0.85, 0.55, 0.85, STONE, 0.06);
+  addBox(x, 1.45, z, 0.5, 0.32, 0.5, 0xffdca0, 0.0); // warm light core
+  addBox(x, 1.85, z, 1.0, 0.16, 1.0, STONE_L, 0.06);
+  addBox(x, 2.06, z, 0.45, 0.18, 0.45, STONE, 0.06);
+}
+lantern(-5.4, 6.2);
+lantern(-3.4, 9.0);
+
+// ---------- merge & add ----------
+const merged = mergeGeometries(geoms, false);
+const world = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.0 }));
+world.castShadow = true;
+world.receiveShadow = true;
+scene.add(world);
+
+// ---------- blossom petals ----------
+const petalGeo = new THREE.BoxGeometry(0.34, 0.07, 0.24);
+const petalColors = [0xf7c1d6, 0xefa9c3, 0xfad6e4];
+const petals = [];
+for (let i = 0; i < 26; i++) {
+  const m = new THREE.Mesh(petalGeo, new THREE.MeshStandardMaterial({ color: petalColors[i % petalColors.length], roughness: 0.8 }));
+  m.castShadow = true;
+  m.userData = {
+    fall: 0.85 + Math.random() * 0.7,
+    swayF: 0.9 + Math.random() * 1.6,
+    swayA: 0.5 + Math.random() * 1.1,
+    phase: Math.random() * Math.PI * 2,
+    spin: (Math.random() - 0.5) * 3.2
+  };
+  respawnPetal(m, true);
+  scene.add(m);
+  petals.push(m);
+}
+function respawnPetal(m, scatter = false) {
+  const a = Math.random() * Math.PI * 2;
+  const r = Math.random() * 13;
+  m.position.set(Math.cos(a) * r, scatter ? 1 + Math.random() * 15 : 14 + Math.random() * 6, Math.sin(a) * r);
+  m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+}
+
+// ---------- camera orbit ----------
+const lookTarget = new THREE.Vector3(0, 9.6, 0);
+function updateCamera(t) {
+  const ang = t * 0.11;
+  const R = 38;
+  camera.position.set(Math.sin(ang) * R, 18.2 + Math.sin(t * 0.23) * 1.2, Math.cos(ang) * R);
+  camera.lookAt(lookTarget);
+}
+
+// ---------- resize ----------
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+  updateCamera(t);
+  for (const p of petals) {
+    const u = p.userData;
+    p.position.y -= u.fall * dt;
+    p.position.x += Math.sin(t * u.swayF + u.phase) * u.swayA * dt;
+    p.position.z += Math.cos(t * u.swayF * 0.8 + u.phase) * u.swayA * dt * 0.7;
+    p.rotation.x += u.spin * dt;
+    p.rotation.y += u.spin * 0.6 * dt;
+    if (p.position.y < 0.15) respawnPetal(p);
+  }
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
