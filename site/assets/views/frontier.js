@@ -70,6 +70,7 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
     sort: 'score',
     dir: 'desc',
     selectedKey: null,
+    tableLimit: 100,
   };
 
   const container = el('div', { class: 'container view-band' });
@@ -214,9 +215,9 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
       el('dl', { class: 'inspector-stats' },
         statCell('Score', `${fmt(pt.scorePct, 1)}%`, `${pt.suitesGraded} ${pt.suitesGraded === 1 ? 'suite' : 'suites'} · ${pt.passes}/${pt.runsCount} pass`),
         statCell('Memory', fmtMemGb(pt.memoryGb), pt.memorySource === 'measured-vram' ? 'measured VRAM' : pt.memorySource === 'estimated' ? 'est. weights + KV' : pt.memoryTier === 'hosted' ? 'Hosted API' : 'unrecorded'),
-        statCell('Output Tokens / Task', fmtTokens(pt.medianTokensOut), pt.tokensSamples ? `median (${pt.tokensSamples}/${pt.runsCount} runs)` : 'not recorded'),
-        statCell('Time / Task', fmtDuration(pt.medianWallS), pt.wallSamples ? `median wall (${pt.wallSamples}/${pt.runsCount})` : 'not recorded'),
-        statCell('Speed · TTFT', pt.medianTokS != null ? `${fmtTokS(pt.medianTokS)} · ${fmtTtft(pt.medianTtftS)}` : `— · ${fmtTtft(pt.medianTtftS)}`, pt.rateKind || 'unrecorded')));
+        statCell('Output Tokens / Task', fmtTokens(pt.medianTokensOut), pt.tokensSamples ? `median (${pt.tokensSamples} completed)` : 'not recorded'),
+        statCell('Time / Task', fmtDuration(pt.medianWallS), pt.wallSamples ? `median wall (${pt.wallSamples} completed)` : 'not recorded'),
+        statCell('Speed · TTFT', pt.rateKind === 'mixed' ? 'Mixed lanes' : (pt.medianTokS != null ? `${fmtTokS(pt.medianTokS)} · ${fmtTtft(pt.medianTtftS)}` : `— · ${fmtTtft(pt.medianTtftS)}`), pt.rateKind === 'mixed' ? 'pick T5/T6 or T9' : (pt.rateKind || 'unrecorded'))));
   }
 
   function statCell(k, v, sub) {
@@ -289,7 +290,7 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
     const root = svg('svg', {
       class: 'frontier-svg',
       viewBox: `0 0 ${W} ${H}`,
-      role: 'img',
+      role: 'group',
       'aria-label': `Pareto scatter plot of score percentage versus ${axisDef.label} across ${plotted.length} setups, with ${frontier.length} Pareto frontier winners`,
     });
 
@@ -401,6 +402,7 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
       }
 
       const activate = () => {
+        if (state.selectedKey === pt.key && currentPt.key === pt.key) return;
         state.selectedKey = pt.key;
         currentPt = pt;
         for (const n of root.querySelectorAll('.pf-pt.is-active')) n.classList.remove('is-active');
@@ -422,10 +424,14 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
     const svgWrap = el('div', { class: 'frontier-svg-wrap' }, root);
     const notes = [];
     if (omitted > 0) {
-      notes.push(`${omitted} matching ${omitted === 1 ? 'setup lacks' : 'setups lack'} a recorded ${axisDef.label} value (omitted from scatter, shown as — in the table below).`);
+      notes.push(`${omitted} matching ${omitted === 1 ? 'setup lacks' : 'setups lack'} a single-lane ${axisDef.label} value (omitted from scatter, shown as — in the table below).`);
     }
     if (state.xAxis === 'memory') {
-      notes.push('Memory shows measured single-GPU VRAM where probed, otherwise estimated weights + KV in base-2 GB; host-offloaded MoE models reflect total weights + KV across VRAM and host RAM.');
+      notes.push('Memory shows measured single-GPU VRAM where probed, otherwise estimated weights + KV in base-2 GB; host-offloaded MoE models reflect total weights + KV across VRAM and host RAM. Tier badges indicate hardware class.');
+    } else if (state.xAxis === 'tokens' || state.xAxis === 'wall') {
+      notes.push('Medians exclude wall-clock-capped and harness-aborted runs so timeouts never distort task budgets.');
+    } else if (state.xAxis === 'speed' && state.scope === 'creative') {
+      notes.push('One-Shot (T5/T6) and Two-Turn (T9) speeds are never pooled: setups spanning both lanes are omitted here — pick T5, T6, or T9 individually for single-lane throughput.');
     }
 
     chartCard.append(
@@ -473,7 +479,7 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
     winnersWrap.appendChild(grid);
   }
 
-  function renderTable(points) {
+  function renderTable(points, restoreSortKey = null) {
     clear(tableWrap);
     const sorted = points.slice().sort((a, b) => {
       const mul = state.dir === 'asc' ? 1 : -1;
@@ -495,21 +501,22 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
 
     const sortTh = (label, key, cls = '') => {
       const active = state.sort === key;
-      const b = el('button', { type: 'button', class: 'sort-btn' }, label, active ? (state.dir === 'asc' ? ' ▲' : ' ▼') : '');
+      const b = el('button', { type: 'button', class: 'sort-btn', 'data-sort-key': key }, label, active ? (state.dir === 'asc' ? ' ▲' : ' ▼') : '');
       b.addEventListener('click', () => {
         if (state.sort === key) state.dir = state.dir === 'desc' ? 'asc' : 'desc';
         else { state.sort = key; state.dir = ['memory', 'tokens', 'wall', 'name'].includes(key) ? 'asc' : 'desc'; }
-        renderTable(points);
+        renderTable(points, key);
       });
       return el('th', { class: cls, 'aria-sort': active ? (state.dir === 'asc' ? 'ascending' : 'descending') : 'none' }, b);
     };
 
     const shell = el('div', { class: 'table-shell tall' });
-    if (!sorted.length) {
+    const shown = sorted.slice(0, state.tableLimit);
+    if (!shown.length) {
       shell.appendChild(el('p', { class: 'empty', style: { padding: '16px' } }, 'No setups match these filters.'));
     } else {
       const tbody = el('tbody', {});
-      for (const pt of sorted.slice(0, 120)) {
+      for (const pt of shown) {
         const m = pt.model;
         const btn = el('button', { type: 'button', class: 'btn-link', style: { fontSize: '0.86rem' } }, shortLabel(m, 30));
         btn.addEventListener('click', () => onSelectModel(m.id, btn));
@@ -535,10 +542,12 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
           el('td', { 'data-label': 'Tokens / Task', class: 'num' }, fmtTokens(pt.medianTokensOut)),
           el('td', { 'data-label': 'Time / Task', class: 'num' }, fmtDuration(pt.medianWallS)),
           el('td', { 'data-label': 'Speed · TTFT', class: 'num' },
-            el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
-              el('span', {}, fmtTokS(pt.medianTokS)),
-              el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(pt.medianTtftS)}`),
-              pt.rateKind ? rateChip(pt.rateKind) : null))));
+            pt.rateKind === 'mixed'
+              ? el('span', { class: 'muted', style: { fontSize: '0.72rem' } }, 'Mixed lanes')
+              : el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
+                  el('span', {}, fmtTokS(pt.medianTokS)),
+                  el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(pt.medianTtftS)}`),
+                  pt.rateKind ? rateChip(pt.rateKind) : null))));
       }
       shell.appendChild(el('table', { class: 'data-table' },
         el('thead', {}, el('tr', {},
@@ -553,15 +562,30 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
         tbody));
     }
 
+    const left = sorted.length - shown.length;
+    const moreBtn = left > 0
+      ? el('button', { type: 'button', class: 'more-btn' }, `Show more setups (${Math.min(100, left)} of ${left} remaining)`)
+      : null;
+    if (moreBtn) {
+      moreBtn.addEventListener('click', () => { state.tableLimit += 100; renderTable(points); });
+    }
+
     tableWrap.append(
       el('div', { class: 'section-head' },
         el('div', {},
-          el('p', { class: 'kicker' }, `Full Filtered Comparison (${sorted.length} setups)`),
+          el('p', { class: 'kicker' }, `Full Filtered Comparison (showing ${shown.length} of ${sorted.length} setups)`),
           el('h2', {}, 'Score, Memory, Output Tokens & Time per Task'))),
-      shell);
+      shell,
+      moreBtn);
+
+    if (restoreSortKey) {
+      const targetBtn = tableWrap.querySelector(`button.sort-btn[data-sort-key="${restoreSortKey}"]`);
+      if (targetBtn) targetBtn.focus();
+    }
   }
 
   function renderAll() {
+    state.tableLimit = 100;
     syncPills();
     const isComposite = state.scope === 'agentic' || state.scope === 'creative';
     minSLabel.hidden = !isComposite;

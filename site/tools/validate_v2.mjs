@@ -425,9 +425,11 @@ const modelKeys = new Set(Object.keys(models.models));
 const mismatchedKeys = [...modelKeys].filter((k) => models.models[k].id !== k);
 check(mismatchedKeys.length === 0 && models.count === modelKeys.size, `models.json keys match record.id and count (${models.count})`);
 
+const VALID_MEM_TIERS = new Set(['le-16gb', '24gb', '32gb', 'dual-48-56gb', 'host-offload', 'hosted']);
 const badMemory = Object.values(models.models).filter((m) => {
+  if (!VALID_MEM_TIERS.has(m.memory_tier)) return true;
   if (m.hosted && (m.memory_tier !== 'hosted' || m.memory_gb != null || m.memory_source != null)) return true;
-  if (m.memory_gb != null && !['measured-vram', 'estimated'].includes(m.memory_source)) return true;
+  if (m.memory_gb != null && (typeof m.memory_gb !== 'number' || m.memory_gb < 0 || !['measured-vram', 'estimated'].includes(m.memory_source))) return true;
   if (m.memory_gb == null && m.memory_source != null) return true;
   return false;
 });

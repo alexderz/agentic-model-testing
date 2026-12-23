@@ -22,18 +22,20 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
   const suites = store.suites();
   const allModels = Object.values(store.models);
 
-  // Precompute best run per (model_id, suite_id) & per-model usage for active tier & harness filter
-  // Never pools Oh My Pi with OpenCode when a specific harness is selected.
+  // Precompute best run per (model_id, suite_id) & strictly per-harness usage summaries.
+  // Never pools Oh My Pi with OpenCode (or Direct HTTP one-shots) into one median.
   function buildIndexes(includeSweeps, harnessFilter) {
     const idx = new Map();
-    const usageRuns = new Map();
+    const runsByModelHarness = new Map();
     for (const r of store.runs || []) {
       if (!includeSweeps && r.tier === 'sweep') continue;
       const hf = (r.harness && r.harness.family) || 'Other';
       if (harnessFilter === 'omp' && hf !== 'Oh My Pi') continue;
       if (harnessFilter === 'opencode' && hf !== 'OpenCode') continue;
-      if (!usageRuns.has(r.model_id)) usageRuns.set(r.model_id, []);
-      usageRuns.get(r.model_id).push(r);
+      if (!runsByModelHarness.has(r.model_id)) runsByModelHarness.set(r.model_id, new Map());
+      const hm = runsByModelHarness.get(r.model_id);
+      if (!hm.has(hf)) hm.set(hf, []);
+      hm.get(hf).push(r);
       if (!idx.has(r.model_id)) idx.set(r.model_id, new Map());
       const sm = idx.get(r.model_id);
       const prev = sm.get(r.suite_id);
@@ -45,8 +47,17 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
         sm.set(r.suite_id, r);
       }
     }
+    const HARNESS_ORDER = { 'Oh My Pi': 0, OpenCode: 1, Pi: 2, 'T3 Code': 3, SoloDLC: 4, 'Direct HTTP': 5 };
     const usage = new Map();
-    for (const [mid, list] of usageRuns.entries()) usage.set(mid, summarizeRunUsage(list));
+    for (const [mid, hm] of runsByModelHarness.entries()) {
+      const entries = [...hm.entries()]
+        .map(([hf, list]) => ({ harness: hf, ...summarizeRunUsage(list) }))
+        .filter((e) => e.medianTokensOut != null || e.medianWallS != null)
+        .sort((a, b) => (HARNESS_ORDER[a.harness] ?? 9) - (HARNESS_ORDER[b.harness] ?? 9) || a.harness.localeCompare(b.harness));
+      // Prefer agentic harnesses in the compact cell when present; show Direct HTTP only if no agentic runs exist.
+      const agentic = entries.filter((e) => e.harness !== 'Direct HTTP');
+      usage.set(mid, agentic.length ? agentic : entries);
+    }
     return { idx, usage };
   }
 
@@ -228,8 +239,8 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
       if (state.sort === 'ctx') return mul * ((a.ctx || -1) - (b.ctx || -1));
       if (state.sort === 'passes') return mul * (passCount(a) - passCount(b));
       if (state.sort === 'memory') return nullSafeNum(modelMemoryGb(a), modelMemoryGb(b));
-      if (state.sort === 'tokens') return nullSafeNum(usageIndex.get(a.id)?.medianTokensOut ?? null, usageIndex.get(b.id)?.medianTokensOut ?? null);
-      if (state.sort === 'wall') return nullSafeNum(usageIndex.get(a.id)?.medianWallS ?? null, usageIndex.get(b.id)?.medianWallS ?? null);
+      if (state.sort === 'tokens') return nullSafeNum(usageIndex.get(a.id)?.[0]?.medianTokensOut ?? null, usageIndex.get(b.id)?.[0]?.medianTokensOut ?? null);
+      if (state.sort === 'wall') return nullSafeNum(usageIndex.get(a.id)?.[0]?.medianWallS ?? null, usageIndex.get(b.id)?.[0]?.medianWallS ?? null);
       if (state.sort === 'bench_tps') {
         const av = (a.speeds && a.speeds.short_benchmark && a.speeds.short_benchmark.tok_s_median) ?? -1;
         const bv = (b.speeds && b.speeds.short_benchmark && b.speeds.short_benchmark.tok_s_median) ?? -1;
@@ -276,7 +287,7 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
       const ag = sp.agent_run;
       const sb = sp.short_benchmark;
       const sm = scoreIndex.get(m.id) || new Map();
-      const us = usageIndex.get(m.id) || {};
+      const usList = usageIndex.get(m.id) || [];
       const runCount = store.runsForModel(m.id).length;
 
       const btn = el('button', { type: 'button', class: 'btn-link', style: { fontSize: '0.88rem' } }, shortLabel(m, 30));
@@ -309,9 +320,15 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
             tierChip(modelMemoryTier(m), true))),
         el('td', { 'data-label': 'Ctx / KV', class: 'mono' }, `${fmtCtx(m.ctx)} · ${m.kv || '—'}`),
         el('td', { 'data-label': 'Tok · Time / Task', class: 'num' },
-          el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
-            el('span', {}, us.medianTokensOut != null ? `${fmtTokens(us.medianTokensOut)} tok` : '—'),
-            el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, us.medianWallS != null ? fmtDuration(us.medianWallS) : '—'))),
+          usList.length
+            ? el('div', { class: 'suite-cell', style: { alignItems: 'flex-end', gap: '3px' } },
+                ...usList.slice(0, 2).map((u) => {
+                  const tag = u.harness === 'Oh My Pi' ? 'omp' : u.harness === 'OpenCode' ? 'OC' : u.harness;
+                  return el('span', { style: { fontSize: '0.73rem', whiteSpace: 'nowrap' } },
+                    `${u.medianTokensOut != null ? fmtTokens(u.medianTokensOut) : '—'} · ${fmtDuration(u.medianWallS)} `,
+                    el('span', { class: 'muted', style: { fontSize: '0.66rem' } }, tag));
+                }))
+            : el('span', { class: 'muted' }, '—')),
         el('td', { 'data-label': 'Agent-Run', class: 'num' }, speedCell(ag, 'agent-run')),
         el('td', { 'data-label': 'Short Bench', class: 'num' }, speedCell(sb, 'short-benchmark')),
         ...suites.map((s) => {

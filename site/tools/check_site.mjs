@@ -2,7 +2,7 @@
 // Static & runtime-logic checker for the v2 Peacock Obsidian site.
 // Validates strict allow-lists, v2 store derivations (real + empty/null/garbage/mutated data),
 // client-side Labyrinth 10-rule verifier, strict CSP, zero forbidden DOM/eval APIs,
-// zero external URLs, single sandboxed iframe contract, and JS+CSS bundle budget (<= 260 KB).
+// zero external URLs, single sandboxed iframe contract, and JS+CSS bundle budget (<= 320 KB).
 // Usage: node site/tools/check_site.mjs   (zero dependencies)
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -129,6 +129,22 @@ const overlapMid = [...ompModels].find((id) => ocModels.has(id));
 ok(!overlapMid || (splitKeys.has(`${overlapMid}::Oh My Pi`) && splitKeys.has(`${overlapMid}::OpenCode`)), `overlapping model (${overlapMid || 'none'}) stays split by harness (never pooled)`);
 const pf24 = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: '24gb', harness: 'split', minSuites: 1 });
 ok(pf24.points.length > 0 && pf24.points.every((p) => p.memoryTier === 'le-16gb' || p.memoryTier === '24gb'), `24 GB hardware filter restricts to <=24 GB VRAM (${pf24.points.length} setups)`);
+// Higher-is-better Pareto frontier (throughput) must step down in score as speed rises (monotone ascending X => descending Y)
+const pfSpeedFrontier = STORE.computeParetoFrontier(pfAll.points, (p) => p.medianTokS, (p) => p.scorePct, 'higher');
+ok(pfSpeedFrontier.length > 0 && pfSpeedFrontier.every((p, i) => i === 0 || (p.medianTokS >= pfSpeedFrontier[i - 1].medianTokS && p.scorePct < pfSpeedFrontier[i - 1].scorePct)),
+  `higher-is-better throughput Pareto frontier is strictly non-dominated (${pfSpeedFrontier.length} winners)`);
+// summarizeRunUsage must exclude timed_out / harness_failure runs
+const uCheck = STORE.summarizeRunUsage([
+  { status: 'pass', metrics: { timed_out: false, harness_failure: false }, speed: { tokens_out: 10000, wall_s: 100 } },
+  { status: 'fail', metrics: { timed_out: true, harness_failure: false }, speed: { tokens_out: 900000, wall_s: 10800 } },
+  { status: 'fail', metrics: { timed_out: false, harness_failure: true }, speed: { tokens_out: 500, wall_s: 20 } },
+]);
+ok(uCheck.medianTokensOut === 10000 && uCheck.medianWallS === 100 && uCheck.excludedRuns === 2, 'summarizeRunUsage excludes timed_out and harness_failure runs');
+// Creative composite (T5/T6 one-shot + T9 two-turn) must never pool different rate_kinds into a single medianTokS
+const pfCreative = STORE.buildParetoPoints(store, { scope: 'creative', hardware: 'all-local', harness: 'split', minSuites: 2 });
+const mixedCreative = pfCreative.points.filter((p) => p.rateKind === 'mixed');
+ok(mixedCreative.length > 0 && mixedCreative.every((p) => p.medianTokS === null && p.medianTtftS === null),
+  `creative composite refuses to pool one-shot + two-turn speeds (${mixedCreative.length} mixed-lane setups kept null)`);
 
 // Defensive mutation resilience (empty, null, garbage, unknown suite/model/evil paths)
 try {
@@ -227,8 +243,8 @@ for (const tok of forbiddenSandboxTokens) {
 
 const assetFiles = files.filter((f) => /\.(js|css)$/.test(f) && !f.endsWith('tokens.theme.css'));
 const totalBytes = assetFiles.reduce((sum, f) => sum + statSync(f).size, 0);
-// Budget raised from 260 KB -> 310 KB for the interactive Pareto Frontier view + hardware/token filters.
-const budgetKB = 310;
+// Budget raised from 260 KB -> 320 KB for the interactive Pareto Frontier view + hardware/token filters.
+const budgetKB = 320;
 ok(totalBytes <= budgetKB * 1024, `JS + CSS shipped total ${(totalBytes / 1024).toFixed(1)} KB (<= ${budgetKB} KB across ${assetFiles.length} files)`);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');

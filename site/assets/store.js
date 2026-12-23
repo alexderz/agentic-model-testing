@@ -285,12 +285,19 @@ export function normalizeRunScore(run) {
   return null;
 }
 
-// Per-model median output tokens & wall time (honestly null when missing; never pools harnesses if filtered).
+// Per-model median output tokens & wall time (honestly null when missing).
+// Excludes capped (timed_out), harness-aborted (harness_failure), and ungraded runs
+// so a 3-hour timeout cap never distorts median token/time budgets.
 export function summarizeRunUsage(runs) {
   const toks = [];
   const walls = [];
+  let excluded = 0;
   for (const r of runs || []) {
-    const sp = r && r.speed;
+    if (!r || r.status === 'ungraded' || (r.metrics && (r.metrics.timed_out || r.metrics.harness_failure))) {
+      excluded++;
+      continue;
+    }
+    const sp = r.speed;
     if (!sp) continue;
     if (Number.isFinite(sp.tokens_out) && sp.tokens_out > 0) toks.push(sp.tokens_out);
     if (Number.isFinite(sp.wall_s) && sp.wall_s > 0) walls.push(sp.wall_s);
@@ -301,6 +308,7 @@ export function summarizeRunUsage(runs) {
     medianWallS: medianOf(walls),
     wallSamples: walls.length,
     totalRuns: (runs || []).length,
+    excludedRuns: excluded,
   };
 }
 
@@ -411,19 +419,25 @@ export function buildParetoPoints(store, {
     const scorePct = scoreSum / suitesGraded;
     const usage = summarizeRunUsage(b.runs);
 
-    // Rate-kind-disciplined speed summary (excludes timed_out / harness_failure runs).
-    const validSpeedRuns = b.runs.filter((r) => {
+    // Rate-kind-disciplined speed summary (excludes timed_out / harness_failure runs,
+    // and NEVER pools multiple rate_kinds such as one-shot + two-turn in the creative composite).
+    const unflaggedRuns = b.runs.filter((r) => !(r.metrics && (r.metrics.timed_out || r.metrics.harness_failure)));
+    const validSpeedRuns = unflaggedRuns.filter((r) => {
       if (!r.speed || !Number.isFinite(r.speed.tok_s)) return false;
-      if (r.metrics && (r.metrics.timed_out || r.metrics.harness_failure)) return false;
       if (expectedRateKind && r.speed.rate_kind !== expectedRateKind) return false;
       return true;
     });
-    const medianTokS = medianOf(validSpeedRuns.map((r) => r.speed.tok_s));
-    const medianTtftS = medianOf(
-      b.runs
-        .filter((r) => r.speed && Number.isFinite(r.speed.ttft_s) && (!expectedRateKind || r.speed.rate_kind === expectedRateKind))
-        .map((r) => r.speed.ttft_s),
-    );
+    const speedKinds = new Set(validSpeedRuns.map((r) => r.speed.rate_kind).filter(Boolean));
+    const mixedRates = !expectedRateKind && speedKinds.size > 1;
+    const resolvedRateKind = expectedRateKind || (speedKinds.size === 1 ? [...speedKinds][0] : (mixedRates ? 'mixed' : null));
+    const medianTokS = mixedRates ? null : medianOf(validSpeedRuns.map((r) => r.speed.tok_s));
+    const medianTtftS = mixedRates
+      ? null
+      : medianOf(
+          unflaggedRuns
+            .filter((r) => r.speed && Number.isFinite(r.speed.ttft_s) && (!resolvedRateKind || r.speed.rate_kind === resolvedRateKind))
+            .map((r) => r.speed.ttft_s),
+        );
     const passes = b.runs.filter((r) => r.status === 'pass').length;
     const tier = modelMemoryTier(m);
     const memGb = modelMemoryGb(m);
@@ -444,9 +458,10 @@ export function buildParetoPoints(store, {
       tokensSamples: usage.tokensSamples,
       medianWallS: usage.medianWallS != null ? Math.round(usage.medianWallS * 10) / 10 : null,
       wallSamples: usage.wallSamples,
+      excludedRuns: usage.excludedRuns,
       medianTokS: medianTokS != null ? Math.round(medianTokS * 10) / 10 : null,
       medianTtftS: medianTtftS != null ? Math.round(medianTtftS * 1000) / 1000 : null,
-      rateKind: expectedRateKind || (validSpeedRuns[0] && validSpeedRuns[0].speed && validSpeedRuns[0].speed.rate_kind) || null,
+      rateKind: resolvedRateKind,
       isFrontier: false,
     };
 
