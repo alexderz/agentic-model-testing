@@ -145,6 +145,46 @@ const pfCreative = STORE.buildParetoPoints(store, { scope: 'creative', hardware:
 const mixedCreative = pfCreative.points.filter((p) => p.rateKind === 'mixed');
 ok(mixedCreative.length > 0 && mixedCreative.every((p) => p.medianTokS === null && p.medianTtftS === null),
   `creative composite refuses to pool one-shot + two-turn speeds (${mixedCreative.length} mixed-lane setups kept null)`);
+// Top-expanded error-log Y-scale: exact boundaries, strict monotonicity, generous 80..100% separation
+ok(Math.abs(DOM.topExpandedY(0)) < 1e-9 && Math.abs(DOM.topExpandedY(100) - 1) < 1e-9, 'topExpandedY maps 0% -> 0 and 100% -> 1');
+const ySamples = [0, 25, 50, 70, 80, 85, 90, 95, 98, 100].map((v) => DOM.topExpandedY(v));
+ok(ySamples.every((v, i) => i === 0 || v > ySamples[i - 1]) && DOM.topExpandedY(80) < 0.45 && DOM.topExpandedY(90) > 0.5,
+  `topExpandedY is strictly monotonic and allocates ${Math.round((1 - DOM.topExpandedY(80)) * 100)}% of height to 80–100%`);
+// Hard Agentic scope (T3O + T4 + T7 + T8): excludes T3G/T1/T2/one-shots and preserves harness separation
+const pfHard = STORE.buildParetoPoints(store, { scope: 'hard-agentic', hardware: 'all-local', harness: 'split', minSuites: 3 });
+ok(pfHard.points.length > 0 && pfHard.isComposite && !pfHard.isNonAgenticScope && pfHard.expectedRateKind === 'agent-run',
+  `Hard Agentic (T3O + T4 + T7 + T8) built (${pfHard.points.length} local setups, agent-run lane)`);
+ok(pfHard.points.every((p) => p.suitesGraded >= 3 && p.suitesGraded <= 4), 'Hard Agentic suitesGraded stays within [3, 4]');
+const t3gOnlyStore = new STORE.SiteStore();
+t3gOnlyStore.hydrateCore({ suites: [] }, { models: { m1: { id: 'm1', label: 'M1', family: 'Test', memory_tier: '24gb', memory_gb: 20 } } }, {});
+t3gOnlyStore.hydrateRuns({
+  runs: [
+    { id: 'r-t3g', suite_id: 't3', sub_suite: '3G', model_id: 'm1', status: 'pass', tier: 'canon', harness: { family: 'Oh My Pi' }, score: { value: 12, max: 12 } },
+    { id: 'r-t3o', suite_id: 't3', sub_suite: '3O', model_id: 'm1', status: 'fail', tier: 'canon', harness: { family: 'Oh My Pi' }, score: { value: 2, max: 12 } },
+  ],
+});
+const hardT3Check = STORE.buildParetoPoints(t3gOnlyStore, { scope: 'hard-agentic', hardware: 'all-local', harness: 'split', minSuites: 1 });
+ok(hardT3Check.points.length === 1 && hardT3Check.points[0].scorePct < 20, 'Hard Agentic includes T3O only and excludes T3G');
+// Frontier label bounding-box anti-overlap placement stays inside bounds with zero label collisions (even in tight top-left corner clusters)
+const clustered = [
+  { key: 'a', cx: 68, cy: 46, text: '★ Alpha-35B-A3B Q4_K' },
+  { key: 'b', cx: 74, cy: 49, text: '★ Beta-27B IQ4_XS' },
+  { key: 'c', cx: 80, cy: 52, text: '★ Gamma-30B QAT' },
+  { key: 'd', cx: 85, cy: 55, text: '★ Delta-Mini FITQ 4.70' },
+  { key: 'e', cx: 882, cy: 48, text: '★ Epsilon-Edge-Right' },
+];
+const bounds = { left: 62, right: 894, top: 42, bottom: 412 };
+const softDots = [{ x0: 88, y0: 42, x1: 102, y1: 56 }];
+const placed = STORE.placeFrontierLabels(clustered, bounds, [], softDots);
+let labelOverlap = false;
+for (let i = 0; i < placed.length; i++) {
+  for (let j = i + 1; j < placed.length; j++) {
+    const a = placed[i].box, b = placed[j].box;
+    if (Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0)) labelOverlap = true;
+  }
+}
+const allInBounds = placed.every((p) => p.box.x0 >= bounds.left && p.box.x1 <= bounds.right && p.box.y0 >= bounds.top && p.box.y1 <= bounds.bottom);
+ok(placed.length === clustered.length && !labelOverlap && allInBounds, 'placeFrontierLabels separates tightly clustered corner frontier winners cleanly inside plot bounds');
 
 // Defensive mutation resilience (empty, null, garbage, unknown suite/model/evil paths)
 try {

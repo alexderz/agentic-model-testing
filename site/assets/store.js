@@ -234,6 +234,7 @@ export const HARDWARE_FILTERS = [
 ];
 
 export const AGENTIC_CORE_SUITES = ['t1', 't2', 't3', 't4', 't7', 't8'];
+export const HARD_AGENTIC_SUITES = ['t3', 't4', 't7', 't8'];
 export const CREATIVE_CORE_SUITES = ['t5', 't6', 't9'];
 
 export function modelMemoryTier(model) {
@@ -335,6 +336,94 @@ export function computeParetoFrontier(points, xGetter, yGetter, xDir = 'lower') 
   return frontier.sort((a, b) => xGetter(a) - xGetter(b));
 }
 
+function boxOverlapArea(a, b, pad = 2) {
+  const ox = Math.min(a.x1 + pad, b.x1) - Math.max(a.x0 - pad, b.x0);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y1 + pad, b.y1) - Math.max(a.y0 - pad, b.y0);
+  return oy > 0 ? ox * oy : 0;
+}
+
+// Deterministic 2D bounding-box nudging for plotted Pareto frontier labels so nearby winners never collide.
+export function placeFrontierLabels(items, bounds, obstacles = [], softObstacles = []) {
+  const placed = [];
+  const fixedObs = (obstacles || []).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 }));
+  const softObs = (softObstacles || []).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 }));
+  const dotObs = (items || []).map((it) => ({
+    key: it.key,
+    x0: it.cx - 10,
+    y0: it.cy - 10,
+    x1: it.cx + 10,
+    y1: it.cy + 10,
+  }));
+  const ordered = (items || []).slice().sort((a, b) => (a.cx - b.cx) || (a.cy - b.cy) || String(a.key).localeCompare(String(b.key)));
+
+  const pad = 4;
+  const minX = bounds.left + pad;
+  const maxX = bounds.right - pad;
+  const minY = bounds.top + pad;
+  const maxY = bounds.bottom - pad;
+  const h = 17;
+
+  const evalCandidate = (it, x0, y0, w, anchor, bias) => {
+    const cx0 = Math.max(minX, Math.min(maxX - w, x0));
+    const cy0 = Math.max(minY, Math.min(maxY - h, y0));
+    const box = { x0: cx0, y0: cy0, x1: cx0 + w, y1: cy0 + h };
+
+    let hardOv = 0;
+    for (const prev of placed) hardOv += boxOverlapArea(box, prev.box, 3);
+    for (const obs of fixedObs) hardOv += boxOverlapArea(box, obs, 3);
+
+    let fDotOv = 0;
+    for (const d of dotObs) fDotOv += boxOverlapArea(box, d, 2);
+
+    let sDotOv = 0;
+    for (const s of softObs) sDotOv += boxOverlapArea(box, s, 1);
+
+    const nearX = Math.max(cx0, Math.min(it.cx, cx0 + w));
+    const nearY = Math.max(cy0, Math.min(it.cy, cy0 + h));
+    const dist = Math.hypot(nearX - it.cx, nearY - it.cy);
+    const resolvedAnchor = anchor || (cx0 + w <= it.cx ? 'end' : 'start');
+    const x = resolvedAnchor === 'start' ? cx0 : cx0 + w;
+    const y = cy0 + h - 4;
+    const cost = hardOv * 1e6 + fDotOv * 5000 + sDotOv * 250 + dist * 1.5 + bias;
+    return { key: it.key, cx: it.cx, cy: it.cy, text: it.text, x, y, anchor: resolvedAnchor, box, dist, hardOv, fDotOv, sDotOv, cost, leader: dist > 16 };
+  };
+
+  const dxSteps = [0, 20, -20, 56, -56, 110, -110, 175, -175];
+  const dySteps = [0, 21, -21, 42, -42, 63, -63, 84, -84, 108, -108, 136, -136, 168, -168];
+
+  for (const it of ordered) {
+    const text = String(it.text || '');
+    const w = Math.max(52, Math.ceil(text.length * 7.0) + 14);
+    const item = { ...it, text };
+    let best = null;
+    const consider = (cand) => { if (!best || cand.cost < best.cost) best = cand; };
+
+    // Fast immediate ring around dot
+    const immediate = [
+      [it.cx + 12, it.cy - h / 2, 'start', 0],
+      [it.cx - 12 - w, it.cy - h / 2, 'end', 1],
+      [it.cx + 10, it.cy - 18 - h / 2, 'start', 2],
+      [it.cx - 10 - w, it.cy - 18 - h / 2, 'end', 3],
+      [it.cx + 10, it.cy + 18 - h / 2, 'start', 4],
+      [it.cx - 10 - w, it.cy + 18 - h / 2, 'end', 5],
+    ];
+    for (const [x0, y0, anchor, bias] of immediate) {
+      consider(evalCandidate(item, x0, y0, w, anchor, bias));
+    }
+    if (best.hardOv > 0 || best.fDotOv > 0 || best.sDotOv > 0) {
+      for (const dy of dySteps) {
+        for (const dx of dxSteps) {
+          consider(evalCandidate(item, it.cx + 12 + dx, it.cy + dy - h / 2, w, 'start', 6));
+          consider(evalCandidate(item, it.cx - 12 - w + dx, it.cy + dy - h / 2, w, 'end', 7));
+        }
+      }
+    }
+    placed.push(best);
+  }
+  return placed;
+}
+
 // Build Pareto scatter/table dataset with strict harness non-pooling (Oh My Pi vs OpenCode).
 export function buildParetoPoints(store, {
   scope = 'agentic',
@@ -349,14 +438,17 @@ export function buildParetoPoints(store, {
   q = '',
 } = {}) {
   const runs = store.runs || [];
-  const isComposite = scope === 'agentic' || scope === 'creative';
+  const isHardAgentic = scope === 'hard-agentic';
+  const isComposite = scope === 'agentic' || isHardAgentic || scope === 'creative';
   const targetSuites = scope === 'agentic'
     ? new Set(AGENTIC_CORE_SUITES)
-    : scope === 'creative'
-      ? new Set(CREATIVE_CORE_SUITES)
-      : new Set([scope]);
+    : isHardAgentic
+      ? new Set(HARD_AGENTIC_SUITES)
+      : scope === 'creative'
+        ? new Set(CREATIVE_CORE_SUITES)
+        : new Set([scope]);
   const isNonAgenticScope = scope === 'creative' || CREATIVE_CORE_SUITES.includes(scope);
-  const expectedRateKind = scope === 'agentic' || AGENTIC_CORE_SUITES.includes(scope)
+  const expectedRateKind = (scope === 'agentic' || isHardAgentic || AGENTIC_CORE_SUITES.includes(scope))
     ? 'agent-run'
     : scope === 't9' ? 'two-turn'
       : (scope === 't5' || scope === 't6') ? 'one-shot'
@@ -366,6 +458,7 @@ export function buildParetoPoints(store, {
   const buckets = new Map();
   for (const r of runs) {
     if (!r || !targetSuites.has(r.suite_id)) continue;
+    if (isHardAgentic && r.suite_id === 't3' && r.sub_suite !== '3O') continue;
     if (!includeSweeps && r.tier === 'sweep') continue;
     const hf = (r.harness && r.harness.family) || 'Other';
     if (!isNonAgenticScope) {
