@@ -234,6 +234,7 @@ export const HARDWARE_FILTERS = [
 ];
 
 export const AGENTIC_CORE_SUITES = ['t1', 't2', 't3', 't4', 't7', 't8'];
+export const HARD_AGENTIC_SUITES = ['t3', 't4', 't7', 't8'];
 export const CREATIVE_CORE_SUITES = ['t5', 't6', 't9'];
 
 export function modelMemoryTier(model) {
@@ -335,6 +336,88 @@ export function computeParetoFrontier(points, xGetter, yGetter, xDir = 'lower') 
   return frontier.sort((a, b) => xGetter(a) - xGetter(b));
 }
 
+function boxOverlapArea(a, b, pad = 2) {
+  const ox = Math.min(a.x1 + pad, b.x1) - Math.max(a.x0 - pad, b.x0);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y1 + pad, b.y1) - Math.max(a.y0 - pad, b.y0);
+  return oy > 0 ? ox * oy : 0;
+}
+
+// Deterministic 2D bounding-box nudging for plotted Pareto frontier labels so nearby winners never collide.
+export function placeFrontierLabels(items, bounds, obstacles = []) {
+  const placed = [];
+  const fixedObs = (obstacles || []).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 }));
+  const dotObs = (items || []).map((it) => ({
+    key: it.key,
+    x0: it.cx - 10,
+    y0: it.cy - 10,
+    x1: it.cx + 10,
+    y1: it.cy + 10,
+  }));
+  const ordered = (items || []).slice().sort((a, b) => (a.cx - b.cx) || (a.cy - b.cy) || String(a.key).localeCompare(String(b.key)));
+
+  const pad = 4;
+  const minX = bounds.left + pad;
+  const maxX = bounds.right - pad;
+  const minY = bounds.top + pad;
+  const maxY = bounds.bottom - pad;
+  const h = 15;
+  const offsets = [
+    { side: 1, dx: 12, dy: 0 },
+    { side: -1, dx: -12, dy: 0 },
+    { side: 1, dx: 10, dy: -16 },
+    { side: -1, dx: -10, dy: -16 },
+    { side: 1, dx: 10, dy: 16 },
+    { side: -1, dx: -10, dy: 16 },
+  ];
+  for (const step of [32, 48, 64, 80]) {
+    offsets.push(
+      { side: 1, dx: 10, dy: step },
+      { side: -1, dx: -10, dy: step },
+      { side: 1, dx: 10, dy: -step },
+      { side: -1, dx: -10, dy: -step },
+    );
+  }
+
+  for (const it of ordered) {
+    const text = String(it.text || '');
+    const w = Math.max(48, Math.ceil(text.length * 6.4) + 10);
+    let best = null;
+
+    for (let idx = 0; idx < offsets.length; idx++) {
+      const o = offsets[idx];
+      const anchor = o.side > 0 ? 'start' : 'end';
+      let x0 = o.side > 0 ? it.cx + o.dx : it.cx + o.dx - w;
+      let y0 = it.cy + o.dy - h / 2;
+      // Clamp strictly within plot bounds so labels never clip off the frame.
+      x0 = Math.max(minX, Math.min(maxX - w, x0));
+      y0 = Math.max(minY, Math.min(maxY - h, y0));
+      const box = { x0, y0, x1: x0 + w, y1: y0 + h };
+
+      let overlap = 0;
+      for (const prev of placed) overlap += boxOverlapArea(box, prev.box, 3) * 10;
+      for (const obs of fixedObs) overlap += boxOverlapArea(box, obs, 3) * 8;
+      for (const d of dotObs) {
+        overlap += boxOverlapArea(box, d, 2) * (d.key === it.key ? 3 : 4);
+      }
+
+      const x = anchor === 'start' ? x0 : x0 + w;
+      const y = y0 + h - 3.5;
+      const nearX = Math.max(x0, Math.min(it.cx, x0 + w));
+      const nearY = Math.max(y0, Math.min(it.cy, y0 + h));
+      const dist = Math.hypot(nearX - it.cx, nearY - it.cy);
+      const cost = overlap * 1000 + dist + idx * 0.4;
+
+      if (!best || cost < best.cost) {
+        best = { key: it.key, cx: it.cx, cy: it.cy, text, x, y, anchor, box, dist, cost, leader: dist > 16 };
+        if (overlap === 0 && idx < 2) break;
+      }
+    }
+    placed.push(best);
+  }
+  return placed;
+}
+
 // Build Pareto scatter/table dataset with strict harness non-pooling (Oh My Pi vs OpenCode).
 export function buildParetoPoints(store, {
   scope = 'agentic',
@@ -349,14 +432,17 @@ export function buildParetoPoints(store, {
   q = '',
 } = {}) {
   const runs = store.runs || [];
-  const isComposite = scope === 'agentic' || scope === 'creative';
+  const isHardAgentic = scope === 'hard-agentic';
+  const isComposite = scope === 'agentic' || isHardAgentic || scope === 'creative';
   const targetSuites = scope === 'agentic'
     ? new Set(AGENTIC_CORE_SUITES)
-    : scope === 'creative'
-      ? new Set(CREATIVE_CORE_SUITES)
-      : new Set([scope]);
+    : isHardAgentic
+      ? new Set(HARD_AGENTIC_SUITES)
+      : scope === 'creative'
+        ? new Set(CREATIVE_CORE_SUITES)
+        : new Set([scope]);
   const isNonAgenticScope = scope === 'creative' || CREATIVE_CORE_SUITES.includes(scope);
-  const expectedRateKind = scope === 'agentic' || AGENTIC_CORE_SUITES.includes(scope)
+  const expectedRateKind = (scope === 'agentic' || isHardAgentic || AGENTIC_CORE_SUITES.includes(scope))
     ? 'agent-run'
     : scope === 't9' ? 'two-turn'
       : (scope === 't5' || scope === 't6') ? 'one-shot'
@@ -366,6 +452,7 @@ export function buildParetoPoints(store, {
   const buckets = new Map();
   for (const r of runs) {
     if (!r || !targetSuites.has(r.suite_id)) continue;
+    if (isHardAgentic && r.suite_id === 't3' && r.sub_suite !== '3O') continue;
     if (!includeSweeps && r.tier === 'sweep') continue;
     const hf = (r.harness && r.harness.family) || 'Other';
     if (!isNonAgenticScope) {

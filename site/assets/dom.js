@@ -305,13 +305,19 @@ export function logScale(values, pad = 1.15) {
 
 export function logTicks(scale) {
   const out = [];
-  for (let exp = -1; exp <= 4; exp++) {
+  for (let exp = -1; exp <= 6; exp++) {
     for (const mult of [1, 2, 5]) {
       const v = mult * Math.pow(10, exp);
       if (v >= scale.lo * 0.95 && v <= scale.hi * 1.05) out.push(v);
     }
   }
   return out;
+}
+
+// Monotonic error-log transform mapping score [0, 100] -> [0, 1], giving 80–100% generous vertical separation.
+export function topExpandedY(scorePct, c = 2) {
+  const s = Math.max(0, Math.min(100, Number(scorePct) || 0));
+  return 1 - Math.log((100 - s + c) / c) / Math.log((100 + c) / c);
 }
 
 export function revealList(container, items, renderItem, { step = 24, label = 'Show more', gridClass = '' } = {}) {
