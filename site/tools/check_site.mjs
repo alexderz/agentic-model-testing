@@ -185,6 +185,22 @@ for (let i = 0; i < placed.length; i++) {
 }
 const allInBounds = placed.every((p) => p.box.x0 >= bounds.left && p.box.x1 <= bounds.right && p.box.y0 >= bounds.top && p.box.y1 <= bounds.bottom);
 ok(placed.length === clustered.length && !labelOverlap && allInBounds, 'placeFrontierLabels separates tightly clustered corner frontier winners cleanly inside plot bounds');
+// Status-disciplined score normalization: canonical fails/regressions and partials must never inflate to 100%
+ok(STORE.normalizeRunScore({ status: 'fail', score: { value: 13, max: 13 }, metrics: { regressions: 1 } }) === 0,
+  'normalizeRunScore gives 0% to a failed Test 4 run with a regression even at 13/13 hidden checks');
+ok(STORE.normalizeRunScore({ status: 'fail', score: { value: 12, max: 12 }, metrics: {} }) === 40,
+  'normalizeRunScore caps non-regression failed runs at 40%');
+ok(STORE.normalizeRunScore({ status: 'partial', score: { value: 12, max: 12 } }) === 80,
+  'normalizeRunScore caps partial runs at 80%');
+const badFailNorm = store.runs.filter((r) => ['fail', 'timeout', 'error'].includes(r.status) && (
+  STORE.normalizeRunScore(r) > 40 || (r.metrics && Number(r.metrics.regressions) > 0 && STORE.normalizeRunScore(r) !== 0)
+));
+const badPartialNorm = store.runs.filter((r) => r.status === 'partial' && STORE.normalizeRunScore(r) > 80);
+ok(badFailNorm.length === 0 && badPartialNorm.length === 0,
+  `across all ${store.runs.length} real runs, zero failed runs exceed 40% (0% on regressions) and zero partials exceed 80%`);
+const t4RegRun = store.runs.find((r) => r.id === 't4-config-timeouts-museglimmer-unc-lora-3090-r1');
+ok(!t4RegRun || STORE.normalizeRunScore(t4RegRun) === 0,
+  't4-config-timeouts-museglimmer-unc-lora-3090-r1 (fail, 1 regression, 13/13 hidden) normalizes to 0%');
 
 // Defensive mutation resilience (empty, null, garbage, unknown suite/model/evil paths)
 try {

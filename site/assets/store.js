@@ -274,15 +274,22 @@ function medianOf(nums) {
 }
 
 // Normalize a canon run to [0, 100]; ungraded returns null so it never drags down scores.
+// Respects canonical status so failed runs (incl. Test 4 regressions with 13/13 hidden checks
+// or Test 3 wrong-judgement fails) never normalize to 100%, and partials cap at 80%.
 export function normalizeRunScore(run) {
   if (!run || run.status === 'ungraded') return null;
+  const st = run.status;
   const sc = run.score;
-  if (sc && Number.isFinite(sc.value) && Number.isFinite(sc.max) && sc.max > 0) {
-    return Math.max(0, Math.min(100, (sc.value / sc.max) * 100));
+  const raw = sc && Number.isFinite(sc.value) && Number.isFinite(sc.max) && sc.max > 0
+    ? Math.max(0, Math.min(100, (sc.value / sc.max) * 100))
+    : null;
+  if (st === 'fail' || st === 'timeout' || st === 'error') {
+    if (run.metrics && Number(run.metrics.regressions) > 0) return 0;
+    return raw != null ? Math.min(40, raw) : 0;
   }
-  if (run.status === 'pass') return 100;
-  if (run.status === 'partial') return 50;
-  if (run.status === 'fail' || run.status === 'timeout' || run.status === 'error') return 0;
+  if (st === 'partial') return raw != null ? Math.min(80, raw) : 50;
+  if (raw != null) return raw;
+  if (st === 'pass') return 100;
   return null;
 }
 
