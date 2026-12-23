@@ -165,15 +165,17 @@ t3gOnlyStore.hydrateRuns({
 });
 const hardT3Check = STORE.buildParetoPoints(t3gOnlyStore, { scope: 'hard-agentic', hardware: 'all-local', harness: 'split', minSuites: 1 });
 ok(hardT3Check.points.length === 1 && hardT3Check.points[0].scorePct < 20, 'Hard Agentic includes T3O only and excludes T3G');
-// Frontier label bounding-box anti-overlap placement stays inside bounds with zero label collisions
+// Frontier label bounding-box anti-overlap placement stays inside bounds with zero label collisions (even in tight top-left corner clusters)
 const clustered = [
-  { key: 'a', cx: 200, cy: 60, text: '★ Alpha-35B-A3B Q4_K' },
-  { key: 'b', cx: 210, cy: 62, text: '★ Beta-27B IQ4_XS' },
-  { key: 'c', cx: 218, cy: 64, text: '★ Gamma-30B QAT' },
-  { key: 'd', cx: 880, cy: 50, text: '★ Delta-Edge-Right' },
+  { key: 'a', cx: 68, cy: 46, text: '★ Alpha-35B-A3B Q4_K' },
+  { key: 'b', cx: 74, cy: 49, text: '★ Beta-27B IQ4_XS' },
+  { key: 'c', cx: 80, cy: 52, text: '★ Gamma-30B QAT' },
+  { key: 'd', cx: 85, cy: 55, text: '★ Delta-Mini FITQ 4.70' },
+  { key: 'e', cx: 882, cy: 48, text: '★ Epsilon-Edge-Right' },
 ];
-const bounds = { left: 62, right: 894, top: 38, bottom: 408 };
-const placed = STORE.placeFrontierLabels(clustered, bounds, []);
+const bounds = { left: 62, right: 894, top: 42, bottom: 412 };
+const softDots = [{ x0: 88, y0: 42, x1: 102, y1: 56 }];
+const placed = STORE.placeFrontierLabels(clustered, bounds, [], softDots);
 let labelOverlap = false;
 for (let i = 0; i < placed.length; i++) {
   for (let j = i + 1; j < placed.length; j++) {
@@ -182,7 +184,7 @@ for (let i = 0; i < placed.length; i++) {
   }
 }
 const allInBounds = placed.every((p) => p.box.x0 >= bounds.left && p.box.x1 <= bounds.right && p.box.y0 >= bounds.top && p.box.y1 <= bounds.bottom);
-ok(placed.length === clustered.length && !labelOverlap && allInBounds, 'placeFrontierLabels separates clustered frontier winners cleanly inside plot bounds');
+ok(placed.length === clustered.length && !labelOverlap && allInBounds, 'placeFrontierLabels separates tightly clustered corner frontier winners cleanly inside plot bounds');
 
 // Defensive mutation resilience (empty, null, garbage, unknown suite/model/evil paths)
 try {

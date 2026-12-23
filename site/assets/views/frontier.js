@@ -29,7 +29,7 @@ const X_SCALE_OPTIONS = [
 
 const Y_TICKS_TOP_EXPANDED = [0, 50, 70, 80, 85, 90, 95, 98, 100];
 const Y_TICKS_LINEAR = [0, 25, 50, 75, 100];
-const MEMORY_LOG_TICKS = [2, 4, 6, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128, 192, 256];
+const MEMORY_LOG_TICKS = [2, 4, 6, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128, 192, 256, 384, 512];
 
 const HARNESS_OPTIONS = [
   { id: 'split', label: 'Split by Harness' },
@@ -475,6 +475,7 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
     const defaultFocus = frontier[frontier.length - 1] || plotted[0];
     let currentPt = plotted.find((p) => p.key === state.selectedKey) || defaultFocus;
     const frontierLabelInputs = [];
+    const dominatedDotObstacles = [];
 
     for (const pt of drawOrder) {
       const cx = xPos(getXVal(pt, state.xAxis));
@@ -491,6 +492,8 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
       if (pt.isFrontier) {
         g.appendChild(svg('circle', { cx, cy, r: r + 4.5, class: 'pf-halo' }));
         frontierLabelInputs.push({ key: pt.key, cx, cy, text: `★ ${shortLabel(pt.model, 22)}` });
+      } else {
+        dominatedDotObstacles.push({ x0: cx - 7, y0: cy - 7, x1: cx + 7, y1: cy + 7 });
       }
       if (pt.model.uncensored) {
         g.appendChild(svg('circle', { cx, cy, r: r + 2.5, class: 'pf-unc-ring' }));
@@ -526,12 +529,13 @@ export async function renderFrontierView(mount, store, route, { onSelectModel })
         frontierLabelInputs,
         { left: padL, right: padL + plotW, top: padT, bottom: padT + plotH },
         labelObstacles,
+        dominatedDotObstacles,
       );
       const lblLayer = svg('g', { class: 'pf-labels', 'pointer-events': 'none' });
       for (const lbl of placedLabels) {
         if (lbl.leader) {
-          const lx = lbl.anchor === 'start' ? lbl.box.x0 - 2 : lbl.box.x1 + 2;
-          const ly = (lbl.box.y0 + lbl.box.y1) / 2;
+          const lx = Math.max(lbl.box.x0, Math.min(lbl.cx, lbl.box.x1));
+          const ly = Math.max(lbl.box.y0, Math.min(lbl.cy, lbl.box.y1));
           lblLayer.appendChild(svg('line', {
             x1: lbl.cx.toFixed(1),
             y1: lbl.cy.toFixed(1),

@@ -344,9 +344,10 @@ function boxOverlapArea(a, b, pad = 2) {
 }
 
 // Deterministic 2D bounding-box nudging for plotted Pareto frontier labels so nearby winners never collide.
-export function placeFrontierLabels(items, bounds, obstacles = []) {
+export function placeFrontierLabels(items, bounds, obstacles = [], softObstacles = []) {
   const placed = [];
   const fixedObs = (obstacles || []).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 }));
+  const softObs = (softObstacles || []).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 }));
   const dotObs = (items || []).map((it) => ({
     key: it.key,
     x0: it.cx - 10,
@@ -361,56 +362,61 @@ export function placeFrontierLabels(items, bounds, obstacles = []) {
   const maxX = bounds.right - pad;
   const minY = bounds.top + pad;
   const maxY = bounds.bottom - pad;
-  const h = 15;
-  const offsets = [
-    { side: 1, dx: 12, dy: 0 },
-    { side: -1, dx: -12, dy: 0 },
-    { side: 1, dx: 10, dy: -16 },
-    { side: -1, dx: -10, dy: -16 },
-    { side: 1, dx: 10, dy: 16 },
-    { side: -1, dx: -10, dy: 16 },
-  ];
-  for (const step of [32, 48, 64, 80]) {
-    offsets.push(
-      { side: 1, dx: 10, dy: step },
-      { side: -1, dx: -10, dy: step },
-      { side: 1, dx: 10, dy: -step },
-      { side: -1, dx: -10, dy: -step },
-    );
-  }
+  const h = 17;
+
+  const evalCandidate = (it, x0, y0, w, anchor, bias) => {
+    const cx0 = Math.max(minX, Math.min(maxX - w, x0));
+    const cy0 = Math.max(minY, Math.min(maxY - h, y0));
+    const box = { x0: cx0, y0: cy0, x1: cx0 + w, y1: cy0 + h };
+
+    let hardOv = 0;
+    for (const prev of placed) hardOv += boxOverlapArea(box, prev.box, 3);
+    for (const obs of fixedObs) hardOv += boxOverlapArea(box, obs, 3);
+
+    let fDotOv = 0;
+    for (const d of dotObs) fDotOv += boxOverlapArea(box, d, 2);
+
+    let sDotOv = 0;
+    for (const s of softObs) sDotOv += boxOverlapArea(box, s, 1);
+
+    const nearX = Math.max(cx0, Math.min(it.cx, cx0 + w));
+    const nearY = Math.max(cy0, Math.min(it.cy, cy0 + h));
+    const dist = Math.hypot(nearX - it.cx, nearY - it.cy);
+    const resolvedAnchor = anchor || (cx0 + w <= it.cx ? 'end' : 'start');
+    const x = resolvedAnchor === 'start' ? cx0 : cx0 + w;
+    const y = cy0 + h - 4;
+    const cost = hardOv * 1e6 + fDotOv * 5000 + sDotOv * 250 + dist * 1.5 + bias;
+    return { key: it.key, cx: it.cx, cy: it.cy, text: it.text, x, y, anchor: resolvedAnchor, box, dist, hardOv, fDotOv, sDotOv, cost, leader: dist > 16 };
+  };
+
+  const dxSteps = [0, 20, -20, 56, -56, 110, -110, 175, -175];
+  const dySteps = [0, 21, -21, 42, -42, 63, -63, 84, -84, 108, -108, 136, -136, 168, -168];
 
   for (const it of ordered) {
     const text = String(it.text || '');
-    const w = Math.max(48, Math.ceil(text.length * 6.4) + 10);
+    const w = Math.max(52, Math.ceil(text.length * 7.0) + 14);
+    const item = { ...it, text };
     let best = null;
+    const consider = (cand) => { if (!best || cand.cost < best.cost) best = cand; };
 
-    for (let idx = 0; idx < offsets.length; idx++) {
-      const o = offsets[idx];
-      const anchor = o.side > 0 ? 'start' : 'end';
-      let x0 = o.side > 0 ? it.cx + o.dx : it.cx + o.dx - w;
-      let y0 = it.cy + o.dy - h / 2;
-      // Clamp strictly within plot bounds so labels never clip off the frame.
-      x0 = Math.max(minX, Math.min(maxX - w, x0));
-      y0 = Math.max(minY, Math.min(maxY - h, y0));
-      const box = { x0, y0, x1: x0 + w, y1: y0 + h };
-
-      let overlap = 0;
-      for (const prev of placed) overlap += boxOverlapArea(box, prev.box, 3) * 10;
-      for (const obs of fixedObs) overlap += boxOverlapArea(box, obs, 3) * 8;
-      for (const d of dotObs) {
-        overlap += boxOverlapArea(box, d, 2) * (d.key === it.key ? 3 : 4);
-      }
-
-      const x = anchor === 'start' ? x0 : x0 + w;
-      const y = y0 + h - 3.5;
-      const nearX = Math.max(x0, Math.min(it.cx, x0 + w));
-      const nearY = Math.max(y0, Math.min(it.cy, y0 + h));
-      const dist = Math.hypot(nearX - it.cx, nearY - it.cy);
-      const cost = overlap * 1000 + dist + idx * 0.4;
-
-      if (!best || cost < best.cost) {
-        best = { key: it.key, cx: it.cx, cy: it.cy, text, x, y, anchor, box, dist, cost, leader: dist > 16 };
-        if (overlap === 0 && idx < 2) break;
+    // Fast immediate ring around dot
+    const immediate = [
+      [it.cx + 12, it.cy - h / 2, 'start', 0],
+      [it.cx - 12 - w, it.cy - h / 2, 'end', 1],
+      [it.cx + 10, it.cy - 18 - h / 2, 'start', 2],
+      [it.cx - 10 - w, it.cy - 18 - h / 2, 'end', 3],
+      [it.cx + 10, it.cy + 18 - h / 2, 'start', 4],
+      [it.cx - 10 - w, it.cy + 18 - h / 2, 'end', 5],
+    ];
+    for (const [x0, y0, anchor, bias] of immediate) {
+      consider(evalCandidate(item, x0, y0, w, anchor, bias));
+    }
+    if (best.hardOv > 0 || best.fDotOv > 0 || best.sDotOv > 0) {
+      for (const dy of dySteps) {
+        for (const dx of dxSteps) {
+          consider(evalCandidate(item, it.cx + 12 + dx, it.cy + dy - h / 2, w, 'start', 6));
+          consider(evalCandidate(item, it.cx - 12 - w + dx, it.cy + dy - h / 2, w, 'end', 7));
+        }
       }
     }
     placed.push(best);
