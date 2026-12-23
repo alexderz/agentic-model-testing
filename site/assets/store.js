@@ -4,9 +4,10 @@ import {
   buildFamilyColors, OTHER_COLOR, isFrameUrl, isLiveUrl, isLabyrinthUrl, isRepoUrl, shortLabel,
 } from './dom.js';
 
-export const PRIMARY_VIEWS = ['overview', 'showcases', 'models', 'suites', 'speed'];
+export const PRIMARY_VIEWS = ['overview', 'frontier', 'showcases', 'models', 'suites', 'speed'];
 
 export const LEGACY_REDIRECTS = {
+  pareto: { view: 'frontier', anchor: null },
   picks: { view: 'overview', anchor: 'picks' },
   machine: { view: 'overview', anchor: 'machine' },
   findings: { view: 'overview', anchor: 'findings' },
@@ -215,6 +216,245 @@ export function computeHeroLayout(modelsMap, familyColors, runsList = null, { rM
 function fmtRate(v) {
   if (!Number.isFinite(v)) return '\u2014';
   return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+}
+
+// ---------------------------------------------------------------------------
+// Hardware / Memory Tiers, Output-Token Summaries & Pareto Frontier Engine
+// ---------------------------------------------------------------------------
+
+export const HARDWARE_FILTERS = [
+  { id: 'all-local', label: 'All local', desc: 'All local GPU & RAM-offloaded setups' },
+  { id: 'le-16gb', label: '≤ 16 GB', desc: 'Fits ≤ 16 GB VRAM' },
+  { id: '24gb', label: '24 GB', desc: 'Fits single 24 GB GPU (incl. ≤ 16 GB)' },
+  { id: '32gb', label: '32 GB', desc: 'Fits single 32 GB GPU (incl. ≤ 24 GB)' },
+  { id: 'dual-48-56gb', label: '48–56 GB / Dual', desc: 'Dual-GPU VRAM setups (48–56 GB)' },
+  { id: 'host-offload', label: 'Host-offloaded / RAM', desc: 'GPU + host RAM expert / Engram offload' },
+  { id: 'hosted', label: 'Hosted API', desc: 'Cloud API models (no local memory)' },
+  { id: 'all', label: 'All (incl. Hosted)', desc: 'Local + hosted API models' },
+];
+
+export const AGENTIC_CORE_SUITES = ['t1', 't2', 't3', 't4', 't7', 't8'];
+export const CREATIVE_CORE_SUITES = ['t5', 't6', 't9'];
+
+export function modelMemoryTier(model) {
+  if (!model) return '24gb';
+  if (model.memory_tier) return model.memory_tier;
+  if (model.hosted || model.placement === 'hosted') return 'hosted';
+  if (model.placement === 'hybrid-ram' || model.placement === 'cpu-offload') return 'host-offload';
+  if (model.gpu_profile === 'dual-3090-v100') return 'dual-48-56gb';
+  if (model.gpu_profile === 'v100-32gb') return '32gb';
+  if (Number.isFinite(model.memory_gb) && model.memory_gb <= 16) return 'le-16gb';
+  return '24gb';
+}
+
+export function modelMemoryGb(model) {
+  if (!model || model.hosted || modelMemoryTier(model) === 'hosted') return null;
+  return Number.isFinite(model.memory_gb) ? model.memory_gb : null;
+}
+
+export function matchesHardwareFilter(model, hwFilter) {
+  const tier = modelMemoryTier(model);
+  if (!hwFilter || hwFilter === 'all') return true;
+  if (hwFilter === 'all-local') return tier !== 'hosted';
+  if (hwFilter === 'le-16gb') return tier === 'le-16gb';
+  if (hwFilter === '24gb') return tier === 'le-16gb' || tier === '24gb';
+  if (hwFilter === '32gb') return tier === 'le-16gb' || tier === '24gb' || tier === '32gb';
+  if (hwFilter === 'dual-48-56gb') return tier === 'dual-48-56gb';
+  if (hwFilter === 'host-offload') return tier === 'host-offload';
+  if (hwFilter === 'hosted') return tier === 'hosted';
+  return tier === hwFilter;
+}
+
+function medianOf(nums) {
+  if (!nums.length) return null;
+  const s = nums.slice().sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+// Normalize a canon run to [0, 100]; ungraded returns null so it never drags down scores.
+export function normalizeRunScore(run) {
+  if (!run || run.status === 'ungraded') return null;
+  const sc = run.score;
+  if (sc && Number.isFinite(sc.value) && Number.isFinite(sc.max) && sc.max > 0) {
+    return Math.max(0, Math.min(100, (sc.value / sc.max) * 100));
+  }
+  if (run.status === 'pass') return 100;
+  if (run.status === 'partial') return 50;
+  if (run.status === 'fail' || run.status === 'timeout' || run.status === 'error') return 0;
+  return null;
+}
+
+// Per-model median output tokens & wall time (honestly null when missing; never pools harnesses if filtered).
+export function summarizeRunUsage(runs) {
+  const toks = [];
+  const walls = [];
+  for (const r of runs || []) {
+    const sp = r && r.speed;
+    if (!sp) continue;
+    if (Number.isFinite(sp.tokens_out) && sp.tokens_out > 0) toks.push(sp.tokens_out);
+    if (Number.isFinite(sp.wall_s) && sp.wall_s > 0) walls.push(sp.wall_s);
+  }
+  return {
+    medianTokensOut: medianOf(toks),
+    tokensSamples: toks.length,
+    medianWallS: medianOf(walls),
+    wallSamples: walls.length,
+    totalRuns: (runs || []).length,
+  };
+}
+
+// Compute strict non-dominated Pareto frontier points.
+// xDir='lower': minimize X (Memory GB, Output Tokens/Task, Time/Task), maximize Y (Score).
+// xDir='higher': maximize X (tok/s), maximize Y (Score).
+export function computeParetoFrontier(points, xGetter, yGetter, xDir = 'lower') {
+  const valid = (points || []).filter((p) => Number.isFinite(xGetter(p)) && Number.isFinite(yGetter(p)));
+  const ordered = valid.slice().sort((a, b) => {
+    const xa = xGetter(a), xb = xGetter(b);
+    if (xa !== xb) return xDir === 'higher' ? (xb - xa) : (xa - xb);
+    return yGetter(b) - yGetter(a);
+  });
+  const frontier = [];
+  let bestY = -Infinity;
+  for (const p of ordered) {
+    const y = yGetter(p);
+    if (y > bestY + 1e-9) {
+      frontier.push(p);
+      bestY = y;
+    }
+  }
+  // Return sorted by ascending X for clean left-to-right SVG polyline drawing
+  return frontier.sort((a, b) => xGetter(a) - xGetter(b));
+}
+
+// Build Pareto scatter/table dataset with strict harness non-pooling (Oh My Pi vs OpenCode).
+export function buildParetoPoints(store, {
+  scope = 'agentic',
+  hardware = 'all-local',
+  harness = 'split',
+  engine = 'all',
+  family = 'all',
+  uncensored = 'all',
+  vision = 'all',
+  minSuites = 3,
+  includeSweeps = false,
+  q = '',
+} = {}) {
+  const runs = store.runs || [];
+  const isComposite = scope === 'agentic' || scope === 'creative';
+  const targetSuites = scope === 'agentic'
+    ? new Set(AGENTIC_CORE_SUITES)
+    : scope === 'creative'
+      ? new Set(CREATIVE_CORE_SUITES)
+      : new Set([scope]);
+  const isNonAgenticScope = scope === 'creative' || CREATIVE_CORE_SUITES.includes(scope);
+  const expectedRateKind = scope === 'agentic' || AGENTIC_CORE_SUITES.includes(scope)
+    ? 'agent-run'
+    : scope === 't9' ? 'two-turn'
+      : (scope === 't5' || scope === 't6') ? 'one-shot'
+        : null;
+
+  // Group runs by (model_id, harness_family) so Oh My Pi and OpenCode are NEVER pooled.
+  const buckets = new Map();
+  for (const r of runs) {
+    if (!r || !targetSuites.has(r.suite_id)) continue;
+    if (!includeSweeps && r.tier === 'sweep') continue;
+    const hf = (r.harness && r.harness.family) || 'Other';
+    if (!isNonAgenticScope) {
+      if (harness === 'omp' && hf !== 'Oh My Pi') continue;
+      if (harness === 'opencode' && hf !== 'OpenCode') continue;
+    }
+    const key = `${r.model_id}\u0000${hf}`;
+    if (!buckets.has(key)) buckets.set(key, { model_id: r.model_id, harness: hf, runs: [] });
+    buckets.get(key).runs.push(r);
+  }
+
+  const query = String(q || '').trim().toLowerCase();
+  const points = [];
+  const hostedRefs = [];
+
+  for (const b of buckets.values()) {
+    const m = store.modelOf(b.model_id);
+    if (engine !== 'all' && (m.engine_family || 'other') !== engine) continue;
+    if (family !== 'all' && m.family !== family) continue;
+    if (uncensored === 'yes' && !m.uncensored) continue;
+    if (uncensored === 'no' && m.uncensored) continue;
+    if (vision === 'yes' && !(m.vision && m.vision.supported)) continue;
+    if (vision === 'no' && (m.vision && m.vision.supported)) continue;
+    if (query) {
+      const hay = `${m.id} ${m.label} ${m.short_label} ${m.family} ${m.quant || ''} ${m.engine || ''} ${b.harness}`.toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+
+    // Aggregate per suite (averaging sub-suites like T4 tickets or T8 pagoda+orrery first).
+    const bySuiteSub = new Map();
+    for (const r of b.runs) {
+      const norm = normalizeRunScore(r);
+      if (norm == null) continue;
+      const subKey = `${r.suite_id}\u0000${r.sub_suite || ''}`;
+      const prev = bySuiteSub.get(subKey);
+      if (!prev || norm > prev.norm) bySuiteSub.set(subKey, { suite_id: r.suite_id, norm, run: r });
+    }
+    const bySuite = new Map();
+    for (const entry of bySuiteSub.values()) {
+      if (!bySuite.has(entry.suite_id)) bySuite.set(entry.suite_id, []);
+      bySuite.get(entry.suite_id).push(entry.norm);
+    }
+    const suitesGraded = bySuite.size;
+    if (suitesGraded === 0) continue;
+    if (isComposite && suitesGraded < minSuites) continue;
+
+    let scoreSum = 0;
+    for (const vals of bySuite.values()) {
+      scoreSum += vals.reduce((a, c) => a + c, 0) / vals.length;
+    }
+    const scorePct = scoreSum / suitesGraded;
+    const usage = summarizeRunUsage(b.runs);
+
+    // Rate-kind-disciplined speed summary (excludes timed_out / harness_failure runs).
+    const validSpeedRuns = b.runs.filter((r) => {
+      if (!r.speed || !Number.isFinite(r.speed.tok_s)) return false;
+      if (r.metrics && (r.metrics.timed_out || r.metrics.harness_failure)) return false;
+      if (expectedRateKind && r.speed.rate_kind !== expectedRateKind) return false;
+      return true;
+    });
+    const medianTokS = medianOf(validSpeedRuns.map((r) => r.speed.tok_s));
+    const medianTtftS = medianOf(
+      b.runs
+        .filter((r) => r.speed && Number.isFinite(r.speed.ttft_s) && (!expectedRateKind || r.speed.rate_kind === expectedRateKind))
+        .map((r) => r.speed.ttft_s),
+    );
+    const passes = b.runs.filter((r) => r.status === 'pass').length;
+    const tier = modelMemoryTier(m);
+    const memGb = modelMemoryGb(m);
+
+    const pt = {
+      key: `${m.id}::${b.harness}`,
+      model_id: m.id,
+      model: m,
+      harness: b.harness,
+      scorePct: Math.round(scorePct * 10) / 10,
+      suitesGraded,
+      runsCount: b.runs.length,
+      passes,
+      memoryGb: memGb,
+      memorySource: m.memory_source || null,
+      memoryTier: tier,
+      medianTokensOut: usage.medianTokensOut != null ? Math.round(usage.medianTokensOut) : null,
+      tokensSamples: usage.tokensSamples,
+      medianWallS: usage.medianWallS != null ? Math.round(usage.medianWallS * 10) / 10 : null,
+      wallSamples: usage.wallSamples,
+      medianTokS: medianTokS != null ? Math.round(medianTokS * 10) / 10 : null,
+      medianTtftS: medianTtftS != null ? Math.round(medianTtftS * 1000) / 1000 : null,
+      rateKind: expectedRateKind || (validSpeedRuns[0] && validSpeedRuns[0].speed && validSpeedRuns[0].speed.rate_kind) || null,
+      isFrontier: false,
+    };
+
+    if (tier === 'hosted') hostedRefs.push(pt);
+    if (matchesHardwareFilter(m, hardware)) points.push(pt);
+  }
+
+  return { points, hostedRefs, isComposite, isNonAgenticScope, expectedRateKind };
 }
 
 export class SiteStore {

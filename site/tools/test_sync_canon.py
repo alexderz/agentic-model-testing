@@ -264,6 +264,25 @@ check(not sc.removed_runs_all_excluded(prev_runs, [{"id": "keep-1", "suite_id": 
 check(not sc.removed_runs_all_excluded(prev_runs, prev_runs["runs"], ExclusionOnly({("t5", "free-1")})),
       "no removed runs is not a deliberate exclusion shrink")
 
+print("memory footprint & hardware tier")
+mem_hosted = sc.derive_model_memory({"id": "grok-4.7", "family": "Other", "hosted": True, "placement": "hosted"})
+check(mem_hosted == (None, None, "hosted"), f"hosted model has null memory_gb and hosted tier (got {mem_hosted})")
+
+mem_small = sc.derive_model_memory({"id": "dr-tulu2-4b-q8-3090", "family": "Other", "params_b": 4.0, "quant": "Q8_0", "ctx": 262144, "gpu_profile": "rtx-3090", "placement": "vram"})
+check(mem_small[1] == "estimated" and mem_small[2] == "le-16gb" and mem_small[0] is not None and mem_small[0] <= 16.0,
+      f"4B Q8 classifies as <= 16 GB VRAM (got {mem_small})")
+
+mem_probe = sc.derive_model_memory({"id": "lcpp-qwen38-27b-udq4km-3090", "family": "Qwen3.8 27B", "quant": "UD-Q4_K_M", "gpu_profile": "rtx-3090", "placement": "vram"}, [19000.0, 19200.0])
+check(mem_probe == (18.7, "measured-vram", "24gb"), f"single-GPU probe uses measured VRAM in base-2 GB (got {mem_probe})")
+
+mem_dual = sc.derive_model_memory({"id": "dual-tiel35b-q6kxl-ctx128k-nothink-hold", "family": "Tiel Coder 35B", "quant": "UD-Q6_K_XL", "ctx": 131072, "gpu_profile": "dual-3090-v100", "placement": "vram"})
+check(mem_dual[1] == "estimated" and mem_dual[2] == "dual-48-56gb" and mem_dual[0] is not None and 25.0 <= mem_dual[0] <= 55.0,
+      f"dual-GPU 35B Q6_K_XL stays in dual-48-56gb tier (got {mem_dual})")
+
+mem_offload = sc.derive_model_memory({"id": "nemochonk-nano-95b-strata-compact-3090", "family": "Mistral 5", "quant": "Strata Compact 2.92 bpw", "ctx": 262144, "gpu_profile": "rtx-3090", "placement": "hybrid-ram"}, [22000.0])
+check(mem_offload[1] == "estimated" and mem_offload[2] == "host-offload" and mem_offload[0] is not None and mem_offload[0] > 30.0,
+      f"host-offloaded 95B MoE ignores single-card VRAM probe and reports full weight+KV footprint (got {mem_offload})")
+
 print()
 if FAILED:
     print(f"{len(FAILED)} of {len(FAILED) + 0} checks FAILED")

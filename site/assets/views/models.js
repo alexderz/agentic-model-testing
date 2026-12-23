@@ -4,9 +4,12 @@
 // Desktop: sticky model column; Mobile (<640px): stacks into key-value cards with zero overflow.
 
 import {
-  el, clear, familyChip, kindChip, verdictChip, rateChip,
-  fmt, fmtCtx, fmtTtft, shortLabel, VERDICT_META,
+  el, clear, familyChip, kindChip, verdictChip, rateChip, tierChip,
+  fmt, fmtCtx, fmtTtft, fmtDuration, fmtTokens, fmtMemGb, shortLabel, VERDICT_META,
 } from '../dom.js';
+import {
+  HARDWARE_FILTERS, matchesHardwareFilter, modelMemoryTier, modelMemoryGb, summarizeRunUsage,
+} from '../store.js';
 
 const STATUS_RANK = { pass: 3, partial: 2, fail: 1, timeout: 1, ungraded: 0, unknown: 0 };
 
@@ -19,11 +22,18 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
   const suites = store.suites();
   const allModels = Object.values(store.models);
 
-  // Precompute best run per (model_id, suite_id) for canon and all tiers
-  function buildScoreIndex(includeSweeps) {
+  // Precompute best run per (model_id, suite_id) & per-model usage for active tier & harness filter
+  // Never pools Oh My Pi with OpenCode when a specific harness is selected.
+  function buildIndexes(includeSweeps, harnessFilter) {
     const idx = new Map();
+    const usageRuns = new Map();
     for (const r of store.runs || []) {
       if (!includeSweeps && r.tier === 'sweep') continue;
+      const hf = (r.harness && r.harness.family) || 'Other';
+      if (harnessFilter === 'omp' && hf !== 'Oh My Pi') continue;
+      if (harnessFilter === 'opencode' && hf !== 'OpenCode') continue;
+      if (!usageRuns.has(r.model_id)) usageRuns.set(r.model_id, []);
+      usageRuns.get(r.model_id).push(r);
       if (!idx.has(r.model_id)) idx.set(r.model_id, new Map());
       const sm = idx.get(r.model_id);
       const prev = sm.get(r.suite_id);
@@ -35,10 +45,15 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
         sm.set(r.suite_id, r);
       }
     }
-    return idx;
+    const usage = new Map();
+    for (const [mid, list] of usageRuns.entries()) usage.set(mid, summarizeRunUsage(list));
+    return { idx, usage };
   }
 
   const state = {
+    hardware: 'all',
+    engine: 'all',
+    harness: 'all',
     family: 'all',
     vision: 'all',
     uncensored: 'all',
@@ -53,7 +68,8 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
     el('div', {},
       el('p', { class: 'kicker' }, 'Canonical Catalog · Every Setup Has a Page'),
       el('h1', {}, 'Models & Compare Matrix'),
-      el('p', { class: 'sub-copy' }, 'Every tested model and serving configuration with dynamically generated suite columns and strictly separated Agent-Run vs Short-Benchmark speeds. Click any model to open its Detail Drawer.'))));
+      el('p', { class: 'sub-copy' }, 'Every tested model and serving configuration with memory tier, median output tokens & time per task, and strictly separated Agent-Run vs Short-Benchmark speeds. Click any model to open its Detail Drawer.')),
+    el('a', { class: 'btn btn-brass btn-sm', href: '#frontier' }, 'Open Pareto Frontier →')));
 
   // Family Picks collapsible summary
   const famPicks = (store.editorial && store.editorial.picks && store.editorial.picks.families) || [];
@@ -82,6 +98,17 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
 
   // Filter bar
   const families = [...new Set(allModels.map((m) => m.family).filter(Boolean))].sort();
+  const engines = [...new Set(allModels.map((m) => m.engine_family).filter(Boolean))].sort();
+  const selHw = el('select', {},
+    el('option', { value: 'all' }, 'All hardware'),
+    ...HARDWARE_FILTERS.filter((h) => h.id !== 'all').map((h) => el('option', { value: h.id }, h.label)));
+  const selEng = el('select', {},
+    el('option', { value: 'all' }, 'All engines'),
+    ...engines.map((e) => el('option', { value: e }, e)));
+  const selHar = el('select', {},
+    el('option', { value: 'all' }, 'All harnesses'),
+    el('option', { value: 'omp' }, 'Oh My Pi (omp)'),
+    el('option', { value: 'opencode' }, 'OpenCode (legacy)'));
   const selFam = el('select', {}, el('option', { value: 'all' }, 'All families'), ...families.map((f) => el('option', { value: f }, f)));
   const selVis = el('select', {},
     el('option', { value: 'all' }, 'All vision'),
@@ -98,6 +125,9 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
     el('option', { value: 'agent_tps' }, 'Fastest Agent-Run tok/s'),
     el('option', { value: 'bench_tps' }, 'Fastest Short-Bench tok/s'),
     el('option', { value: 'passes' }, 'Most suites passed'),
+    el('option', { value: 'memory' }, 'Memory footprint (GB)'),
+    el('option', { value: 'tokens' }, 'Output tokens / task'),
+    el('option', { value: 'wall' }, 'Time / task (wall)'),
     el('option', { value: 'ctx' }, 'Largest context'),
     el('option', { value: 'name' }, 'Model name'),
     ...suites.map((s) => el('option', { value: `suite:${s.id}` }, `Suite T${s.number} (${s.short_name})`)));
@@ -105,6 +135,9 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
   const countOut = el('output', { class: 'filter-count', 'aria-live': 'polite' });
 
   const filterBar = el('form', { class: 'filter-bar', 'aria-label': 'Filter models' },
+    el('label', {}, 'Hardware', selHw),
+    el('label', {}, 'Engine', selEng),
+    el('label', {}, 'Harness', selHar),
     el('label', {}, 'Family', selFam),
     el('label', {}, 'Vision', selVis),
     el('label', {}, 'Uncensored', selUnc),
@@ -119,36 +152,43 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
   container.append(filterBar, tableMount, moreBtn);
   mount.appendChild(container);
 
-  let scoreIndex = buildScoreIndex(false);
+  let { idx: scoreIndex, usage: usageIndex } = buildIndexes(false, 'all');
   let shownLimit = 60;
 
   const setSort = (key) => {
     if (state.sort === key) state.dir = state.dir === 'desc' ? 'asc' : 'desc';
-    else { state.sort = key; state.dir = key === 'name' ? 'asc' : 'desc'; }
+    else { state.sort = key; state.dir = ['name', 'memory', 'tokens', 'wall'].includes(key) ? 'asc' : 'desc'; }
     selSort.value = key;
     renderTable();
   };
 
   const applyFilters = () => {
+    state.hardware = selHw.value;
+    state.engine = selEng.value;
+    const newHarness = selHar.value;
     state.family = selFam.value;
     state.vision = selVis.value;
     state.uncensored = selUnc.value;
     const newTier = selTier.value;
-    if (newTier !== state.tier) {
+    if (newTier !== state.tier || newHarness !== state.harness) {
       state.tier = newTier;
-      scoreIndex = buildScoreIndex(state.tier === 'all');
+      state.harness = newHarness;
+      ({ idx: scoreIndex, usage: usageIndex } = buildIndexes(state.tier === 'all', state.harness));
     }
     state.sort = selSort.value;
     state.q = inpQ.value.trim().toLowerCase();
     shownLimit = 60;
     renderTable();
   };
-  [selFam, selVis, selUnc, selTier, selSort].forEach((s) => s.addEventListener('change', applyFilters));
+  [selHw, selEng, selHar, selFam, selVis, selUnc, selTier, selSort].forEach((s) => s.addEventListener('change', applyFilters));
   inpQ.addEventListener('input', applyFilters);
 
   function renderTable() {
     clear(tableMount);
     let rows = allModels.slice();
+    if (state.hardware !== 'all') rows = rows.filter((m) => matchesHardwareFilter(m, state.hardware));
+    if (state.engine !== 'all') rows = rows.filter((m) => (m.engine_family || 'other') === state.engine);
+    if (state.harness !== 'all') rows = rows.filter((m) => scoreIndex.has(m.id));
     if (state.family !== 'all') rows = rows.filter((m) => m.family === state.family);
     if (state.vision === 'yes') rows = rows.filter((m) => m.vision && m.vision.supported);
     if (state.vision === 'no') rows = rows.filter((m) => !(m.vision && m.vision.supported));
@@ -177,10 +217,19 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
     };
 
     const mul = state.dir === 'asc' ? 1 : -1;
+    const nullSafeNum = (av, bv) => {
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return mul * (av - bv);
+    };
     rows.sort((a, b) => {
       if (state.sort === 'name') return mul * shortLabel(a).localeCompare(shortLabel(b));
       if (state.sort === 'ctx') return mul * ((a.ctx || -1) - (b.ctx || -1));
       if (state.sort === 'passes') return mul * (passCount(a) - passCount(b));
+      if (state.sort === 'memory') return nullSafeNum(modelMemoryGb(a), modelMemoryGb(b));
+      if (state.sort === 'tokens') return nullSafeNum(usageIndex.get(a.id)?.medianTokensOut ?? null, usageIndex.get(b.id)?.medianTokensOut ?? null);
+      if (state.sort === 'wall') return nullSafeNum(usageIndex.get(a.id)?.medianWallS ?? null, usageIndex.get(b.id)?.medianWallS ?? null);
       if (state.sort === 'bench_tps') {
         const av = (a.speeds && a.speeds.short_benchmark && a.speeds.short_benchmark.tok_s_median) ?? -1;
         const bv = (b.speeds && b.speeds.short_benchmark && b.speeds.short_benchmark.tok_s_median) ?? -1;
@@ -212,7 +261,9 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
 
     const thead = el('thead', {}, el('tr', {},
       sortTh('Model & Setup', 'name', 'sticky-col'),
+      sortTh('Memory / Tier', 'memory', 'num'),
       sortTh('Ctx / KV', 'ctx'),
+      sortTh('Tok · Time / Task', 'tokens', 'num'),
       sortTh('Agent-Run (tok/s · TTFT)', 'agent_tps', 'num'),
       sortTh('Short Bench (tok/s · TTFT)', 'bench_tps', 'num'),
       ...suites.map((s) => sortTh(`T${s.number}`, `suite:${s.id}`))));
@@ -225,6 +276,7 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
       const ag = sp.agent_run;
       const sb = sp.short_benchmark;
       const sm = scoreIndex.get(m.id) || new Map();
+      const us = usageIndex.get(m.id) || {};
       const runCount = store.runsForModel(m.id).length;
 
       const btn = el('button', { type: 'button', class: 'btn-link', style: { fontSize: '0.88rem' } }, shortLabel(m, 30));
@@ -251,7 +303,15 @@ export async function renderModelsView(mount, store, route, { onSelectModel }) {
 
       const tr = el('tr', {},
         modelCell,
+        el('td', { 'data-label': 'Memory / Tier', class: 'num' },
+          el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
+            el('span', {}, fmtMemGb(modelMemoryGb(m))),
+            tierChip(modelMemoryTier(m), true))),
         el('td', { 'data-label': 'Ctx / KV', class: 'mono' }, `${fmtCtx(m.ctx)} · ${m.kv || '—'}`),
+        el('td', { 'data-label': 'Tok · Time / Task', class: 'num' },
+          el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
+            el('span', {}, us.medianTokensOut != null ? `${fmtTokens(us.medianTokensOut)} tok` : '—'),
+            el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, us.medianWallS != null ? fmtDuration(us.medianWallS) : '—'))),
         el('td', { 'data-label': 'Agent-Run', class: 'num' }, speedCell(ag, 'agent-run')),
         el('td', { 'data-label': 'Short Bench', class: 'num' }, speedCell(sb, 'short-benchmark')),
         ...suites.map((s) => {

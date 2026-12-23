@@ -64,6 +64,8 @@ for (const bad of [`${DOM.REPO_PREFIX}-evil`, `${DOM.REPO_PREFIX}/a/../b`, 'http
 const series = DOM.colorSeries(24);
 ok(new Set(series).size === 24 && series.slice(0, 8).join() === DOM.JEWELS.join(), '24 generated family/engine colors are unique and start with Peacock Obsidian jewels');
 ok(DOM.fmtTtft(0.41) === '410 ms' && DOM.fmtTtft(2.4) === '2.40 s' && DOM.fmtTtft(null) === '—', 'fmtTtft formats ms/s and renders — for null');
+ok(DOM.fmtTokens(48276) === '48.3K' && DOM.fmtTokens(1250000) === '1.25M' && DOM.fmtTokens(null) === '—', 'fmtTokens formats K/M and renders — for null');
+ok(DOM.fmtMemGb(18.7, 'measured-vram', true) === '18.7 GB (measured VRAM)' && DOM.fmtMemGb(null) === '—', 'fmtMemGb formats GB with provenance and — for null');
 
 console.log('2. v2 store derivations, router & client-side labyrinth verifier');
 const readJson = (f) => JSON.parse(readFileSync(join(v2Dir, f), 'utf8'));
@@ -105,10 +107,28 @@ ok(hero.bands.some((b) => b.noAgent) && hero.bands.filter((b) => b.ring).length 
   'hero draws speed rings and a separate outer ring for models with no agent-run rate');
 
 // Hash routing & v1 legacy redirects
-ok(STORE.parseHash('').view === 'overview' && STORE.parseHash('#showcases').view === 'showcases', 'primary hash routes parse');
+ok(STORE.parseHash('').view === 'overview' && STORE.parseHash('#frontier').view === 'frontier' && STORE.parseHash('#showcases').view === 'showcases', 'primary hash routes parse');
+ok(STORE.parseHash('#pareto').view === 'frontier', 'pareto alias redirects to frontier');
 ok(STORE.parseHash('#model/qwen4-35b-a3b-iq4xs-strata-3090').modelId === 'qwen4-35b-a3b-iq4xs-strata-3090', 'model drawer hash parses');
 ok(STORE.parseHash('#showcase/orrery/ergo-t5-orrery-r1').showcaseCase === 'ergo-t5-orrery-r1', 'showcase deep-link parses');
 ok(STORE.parseHash('#compare').view === 'models' && STORE.parseHash('#ab').view === 'speed' && STORE.parseHash('#test3').suiteId === 't3' && STORE.parseHash('#picks').view === 'overview', 'v1 legacy anchors redirect cleanly');
+
+// Pareto frontier, hardware filters & strict Oh My Pi vs OpenCode non-pooling
+const pfAll = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: 'all-local', harness: 'split', minSuites: 3 });
+const pfMemFrontier = STORE.computeParetoFrontier(pfAll.points, (p) => p.memoryGb, (p) => p.scorePct, 'lower');
+ok(pfAll.points.length > 0 && pfMemFrontier.length > 0, `Pareto agentic dataset built (${pfAll.points.length} local setups, ${pfMemFrontier.length} memory-frontier winners)`);
+ok(pfMemFrontier.every((p, i) => i === 0 || (p.memoryGb >= pfMemFrontier[i - 1].memoryGb && p.scorePct > pfMemFrontier[i - 1].scorePct)), 'Pareto frontier is strictly monotonic in score along ascending memory');
+const pfOmp = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: 'all', harness: 'omp', minSuites: 1 });
+const pfOc = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: 'all', harness: 'opencode', minSuites: 1 });
+ok(pfOmp.points.length > 0 && pfOmp.points.every((p) => p.harness === 'Oh My Pi'), `Oh My Pi filter returns only omp runs (${pfOmp.points.length} setups)`);
+ok(pfOc.points.length > 0 && pfOc.points.every((p) => p.harness === 'OpenCode'), `OpenCode filter returns only OpenCode runs (${pfOc.points.length} setups)`);
+const splitKeys = new Set(STORE.buildParetoPoints(store, { scope: 'agentic', hardware: 'all', harness: 'split', minSuites: 1 }).points.map((p) => p.key));
+const ompModels = new Set(pfOmp.points.map((p) => p.model_id));
+const ocModels = new Set(pfOc.points.map((p) => p.model_id));
+const overlapMid = [...ompModels].find((id) => ocModels.has(id));
+ok(!overlapMid || (splitKeys.has(`${overlapMid}::Oh My Pi`) && splitKeys.has(`${overlapMid}::OpenCode`)), `overlapping model (${overlapMid || 'none'}) stays split by harness (never pooled)`);
+const pf24 = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: '24gb', harness: 'split', minSuites: 1 });
+ok(pf24.points.length > 0 && pf24.points.every((p) => p.memoryTier === 'le-16gb' || p.memoryTier === '24gb'), `24 GB hardware filter restricts to <=24 GB VRAM (${pf24.points.length} setups)`);
 
 // Defensive mutation resilience (empty, null, garbage, unknown suite/model/evil paths)
 try {
@@ -207,7 +227,8 @@ for (const tok of forbiddenSandboxTokens) {
 
 const assetFiles = files.filter((f) => /\.(js|css)$/.test(f) && !f.endsWith('tokens.theme.css'));
 const totalBytes = assetFiles.reduce((sum, f) => sum + statSync(f).size, 0);
-const budgetKB = 260;
+// Budget raised from 260 KB -> 310 KB for the interactive Pareto Frontier view + hardware/token filters.
+const budgetKB = 310;
 ok(totalBytes <= budgetKB * 1024, `JS + CSS shipped total ${(totalBytes / 1024).toFixed(1)} KB (<= ${budgetKB} KB across ${assetFiles.length} files)`);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');

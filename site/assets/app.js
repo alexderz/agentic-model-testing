@@ -3,6 +3,7 @@ import { el, clear, $, repoLink, shortLabel, familyChip } from './dom.js';
 import { SiteStore, parseHash } from './store.js';
 import { openDrawer, closeDrawer, isDrawerOpen } from './drawer.js';
 import { renderOverviewView } from './views/overview.js';
+import { renderFrontierView } from './views/frontier.js';
 import { renderShowcasesView } from './views/showcases.js';
 import { renderModelsView } from './views/models.js';
 import { renderSuitesView } from './views/suites.js';
@@ -16,6 +17,7 @@ let pendingModelReturn = null;
 
 const VIEW_RENDERERS = {
   overview: renderOverviewView,
+  frontier: renderFrontierView,
   showcases: renderShowcasesView,
   models: renderModelsView,
   suites: renderSuitesView,

@@ -1150,6 +1150,10 @@ def infer_family(model_id: str) -> str:
     ml = model_id.lower()
     if "qwen4" in ml:
         return "Qwen4 35B-A3B"
+    if "muse-glimmer" in ml:
+        return "Muse Glimmer"
+    if "nemochonk" in ml:
+        return "Mistral 5"
     if "zero-cool" in ml:
         return "Zero-Cool Mini"
     if "inkling" in ml or "ink2" in ml or "fitq" in ml:
@@ -1264,14 +1268,185 @@ def infer_gpu_and_placement(model_id: str, family: str, hosted: bool) -> tuple[s
     if hosted:
         return "hosted", "hosted"
     ml = model_id.lower()
-    if "dual" in ml:
-        return "dual-3090-v100", "hybrid-ram"
-    if "v100" in ml:
-        return "v100-32gb", "vram"
-    gpu = "rtx-3090"
-    if family in ("Qwen3.8 Flash-Next", "Hy4-Flash", "GLM") or "ornith" in ml or "deepseek" in ml:
+    is_dual = ("dual" in ml) or ("3090-v100" in ml)
+    is_v100 = "v100" in ml
+    gpu = "dual-3090-v100" if is_dual else ("v100-32gb" if is_v100 else "rtx-3090")
+    if (
+        family in ("Qwen3.8 Flash-Next", "Hy4-Flash", "GLM", "Mistral 5", "Ornith 1.5")
+        or any(
+            k in ml
+            for k in (
+                "ornith", "deepseek", "ds41", "fnb", "flashnext", "flash-next",
+                "hy4", "nemochonk", "ernie55", "nex-n26", "glm-4.5", "glm45", "glm-5",
+            )
+        )
+    ):
         return gpu, "hybrid-ram"
     return gpu, "vram"
+
+
+_FAM_DEFAULT_PARAMS_B: dict[str, float] = {
+    "Qwen3.8 Flash-Next": 125.0,
+    "Qwen3.8 27B": 27.0,
+    "Inkling 2 Mini": 26.0,
+    "Zero-Cool Mini": 26.0,
+    "Qwen4 35B-A3B": 35.0,
+    "Tiel Coder 35B": 35.0,
+    "Hy4-Flash": 224.0,
+    "Mistral 5": 95.0,
+    "Muse Glimmer": 29.6,
+    "LFM": 24.0,
+    "Ornith 1.5": 122.0,
+    "Kolibri": 78.0,
+}
+
+# Bytes per parameter at 1 bit/weight in base-2 GB: 1e9 / 8 / 1024^3.
+_GB_PER_B_PER_BIT = 1_000_000_000.0 / (8.0 * 1024.0 ** 3)
+
+
+def infer_params_b(rec: dict[str, Any]) -> float | None:
+    if rec.get("params_b") is not None:
+        return float(rec["params_b"])
+    mid = str(rec.get("id") or "").lower()
+    if mid in ("standard-3090", "standard-v100"):
+        return 35.0
+    if "deepseek-v4.1" in mid or "ds41" in mid:
+        return 552.0
+    if "glm-4.7-flash" in mid or "glm47f" in mid:
+        return 30.0
+    if "glm-4.5-air" in mid or "glm45" in mid:
+        return 106.0
+    if "glm-5" in mid or "nex-n26" in mid:
+        return 321.0
+    if "nemotron" in mid and any(k in mid for k in ("35", "3.5", "cascade")):
+        return 31.6
+    if "muse-glimmer" in mid:
+        return 29.6
+    if "mm-0" in mid and any(k in mid for k in ("q2kxl", "q3kxl", "udq20", "gsqiq3")):
+        return 125.0
+    txt = f"{rec.get('arch') or ''} {rec.get('short_label') or ''} {rec.get('label') or ''} {rec.get('id') or ''}"
+    ms = re.findall(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*b(?![a-z0-9])", txt, re.I)
+    if ms:
+        vals = [float(x) for x in ms if 0.5 <= float(x) <= 1000.0]
+        if vals:
+            return max(vals)
+    return _FAM_DEFAULT_PARAMS_B.get(str(rec.get("family") or ""))
+
+
+def infer_bpw(rec: dict[str, Any]) -> float | None:
+    mid = str(rec.get("id") or "").lower()
+    combined = f"{rec.get('quant') or ''} {rec.get('arch') or ''} {mid}".lower()
+    mb = re.search(r"(\d+)[.p](\d+)\s*bpw", combined)
+    if mb:
+        return float(f"{mb.group(1)}.{mb.group(2)}")
+    mb2 = re.search(r"(\d+(?:\.\d+)?)\s*bpw", combined)
+    if mb2:
+        return float(mb2.group(1))
+    rules = (
+        (r"bf16|fp16|f16", 16.0),
+        (r"fp8|f8|ud[-_]?q8|q8[-_]?0|q8\b|int8", 8.5),
+        (r"q6[-_]?k|q6k", 6.6),
+        (r"q5[-_]?k|q5k|q5[-_]?0|q50|tfq5", 5.5),
+        (r"ud[-_]?q4[-_]?k[-_]?xl|q4kxl", 4.8),
+        (r"q4[-_]?k|q4k|awq|nvfp4|int4|iq4[-_]?nl|\bq4\b", 4.5),
+        (r"iq4[-_]?xs|iq4xs", 4.3),
+        (r"ud[-_]?q3[-_]?k[-_]?xl|q3kxl", 3.9),
+        (r"q3[-_]?k|q3k", 3.6),
+        (r"iq3[-_]?s|iq3s", 3.5),
+        (r"iq3[-_]?xxs|iq3xxs", 3.1),
+        (r"ud[-_]?q2[-_]?k[-_]?xl|q2kxl", 2.9),
+        (r"q2[-_]?k|q2k|ud[-_]?q2|iq2[-_]?s|pq2", 2.5),
+        (r"iq2[-_]?xxs|iq2xxs|\biq2\b", 2.2),
+        (r"iq1[-_]?m|iq1m", 1.8),
+        (r"iq1[-_]?s|iq1s|tq1|ptq1|ternary|gyro", 1.6),
+        (r"exl3", 4.0),
+        (r"3-bit", 3.2),
+    )
+    for src in (str(rec.get("quant") or "").lower(), combined):
+        if not src:
+            continue
+        for pat, bpw in rules:
+            if re.search(pat, src):
+                return bpw
+    if mid in ("standard-3090", "standard-v100"):
+        return 4.3
+    if "muse-glimmer-1.5-30b-strata" in mid:
+        return 4.5
+    return None
+
+
+def derive_model_memory(
+    rec: dict[str, Any],
+    probe_vram_mibs: list[float] | None = None,
+) -> tuple[float | None, str | None, str]:
+    """Return (memory_gb, memory_source, memory_tier) deterministically from model specs and probes."""
+    if rec.get("hosted") or rec.get("placement") == "hosted":
+        return None, None, "hosted"
+    mid = str(rec.get("id") or "").lower()
+    gpu = rec.get("gpu_profile")
+    place = rec.get("placement")
+    is_dual = (gpu == "dual-3090-v100") or ("3090-v100" in mid) or ("dual-" in mid)
+    pb = infer_params_b(rec)
+    bpw = infer_bpw(rec)
+
+    offload_kw = any(
+        k in mid
+        for k in (
+            "ds41", "deepseek", "fnb", "flashnext", "flash-next",
+            "hy4", "nemochonk", "ornith", "ernie55", "nex-n26", "glm-4.5", "glm45", "glm-5",
+        )
+    )
+    # Dual-GPU VRAM setups (e.g. 35B Q6_K_XL or 30B Q8 across 24+32 GB = 56 GB) stay in dual VRAM
+    # unless their weights actually exceed dual-card capacity or they belong to an offload family.
+    is_offload = offload_kw or (place in ("hybrid-ram", "cpu-offload") and not is_dual)
+    if pb is not None and bpw is not None:
+        wt_gb = pb * bpw * _GB_PER_B_PER_BIT
+        if is_dual and wt_gb > 52.0:
+            is_offload = True
+        elif not is_dual and gpu == "v100-32gb" and wt_gb > 30.5:
+            is_offload = True
+        elif not is_dual and gpu == "rtx-3090" and wt_gb > 23.5:
+            is_offload = True
+
+    mem_gb: float | None = None
+    src: str | None = None
+    valid_probes = [float(v) for v in (probe_vram_mibs or []) if v is not None and float(v) >= 1000.0]
+    if not is_offload and not is_dual and valid_probes:
+        mem_gb = round(statistics.median(valid_probes) / 1024.0, 1)
+        src = "measured-vram"
+    elif pb is not None and bpw is not None:
+        wt_gb = pb * bpw * _GB_PER_B_PER_BIT
+        ctx = rec.get("ctx") or 131072
+        kv_gb = max(1.2, min(5.5, (float(ctx) / 131072.0) * (1.8 if pb <= 10.0 else 2.6)))
+        est = wt_gb + kv_gb
+        if not is_offload and not is_dual:
+            if gpu == "rtx-3090":
+                est = min(est, 23.5)
+            elif gpu == "v100-32gb":
+                est = min(est, 31.5)
+        elif not is_offload and is_dual:
+            est = min(est, 55.0)
+        mem_gb = round(est, 1)
+        src = "estimated"
+    else:
+        mm = re.search(r"mix(\d+)g\b", mid)
+        if mm:
+            mem_gb = float(mm.group(1))
+            src = "estimated"
+            if mem_gb > 32.0:
+                is_offload = True
+
+    if is_offload:
+        tier = "host-offload"
+    elif is_dual:
+        tier = "dual-48-56gb"
+    elif mem_gb is not None and mem_gb <= 16.0:
+        tier = "le-16gb"
+    elif gpu == "v100-32gb" or (mem_gb is not None and mem_gb > 24.0):
+        tier = "32gb"
+    else:
+        tier = "24gb"
+    return mem_gb, src, tier
 
 
 def normalize_vision(v: Any) -> dict[str, Any] | None:
@@ -3176,13 +3351,27 @@ def main() -> int:
             "ctx": p["context_tokens"],
         })
 
+    probe_vram_by_model: dict[str, list[float]] = {}
+    for p in probes:
+        if p.get("status") == "ok" and p.get("vram_mib") is not None and p["vram_mib"] >= 1000:
+            probe_vram_by_model.setdefault(p["model_id"], []).append(float(p["vram_mib"]))
+
     for mid, buckets in model_speed_buckets.items():
-        models_map[mid]["speeds"] = {
+        rec = models_map[mid]
+        rec["speeds"] = {
             "agent_run": summarize_speeds(buckets["agent_run"]),
             "one_shot": summarize_speeds(buckets["one_shot"]),
             "two_turn": summarize_speeds(buckets["two_turn"]),
             "short_benchmark": summarize_speeds(buckets["short_benchmark"]),
         }
+        if rec["params_b"] is None:
+            inferred_pb = infer_params_b(rec)
+            if inferred_pb is not None:
+                rec["params_b"] = inferred_pb
+        mem_gb, mem_src, mem_tier = derive_model_memory(rec, probe_vram_by_model.get(mid))
+        rec["memory_gb"] = mem_gb
+        rec["memory_source"] = mem_src
+        rec["memory_tier"] = mem_tier
 
     # Stable family order (curation families first, then alphabetical)
     fam_order: list[str] = []

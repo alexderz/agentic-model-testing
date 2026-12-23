@@ -34,7 +34,7 @@ done
 [ -n "$port" ] || { echo "FAIL: static server did not bind"; exit 1; }
 
 failures=0
-for route in overview showcases models suites speed; do
+for route in overview frontier showcases models suites speed; do
   dom="$work/$route.dom.html"
   chromium-browser --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
     --user-data-dir="$work/profile-$route" --virtual-time-budget=8000 --window-size=1440,900 \

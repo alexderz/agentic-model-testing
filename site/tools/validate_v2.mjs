@@ -425,6 +425,14 @@ const modelKeys = new Set(Object.keys(models.models));
 const mismatchedKeys = [...modelKeys].filter((k) => models.models[k].id !== k);
 check(mismatchedKeys.length === 0 && models.count === modelKeys.size, `models.json keys match record.id and count (${models.count})`);
 
+const badMemory = Object.values(models.models).filter((m) => {
+  if (m.hosted && (m.memory_tier !== 'hosted' || m.memory_gb != null || m.memory_source != null)) return true;
+  if (m.memory_gb != null && !['measured-vram', 'estimated'].includes(m.memory_source)) return true;
+  if (m.memory_gb == null && m.memory_source != null) return true;
+  return false;
+});
+check(badMemory.length === 0, `model memory_gb/memory_source/memory_tier invariants hold across ${models.count} models${badMemory.length ? ': ' + badMemory.slice(0, 3).map((m) => m.id).join(', ') : ''}`);
+
 const suiteIds = new Set(manifest.suites.map((s) => s.id));
 const allowlist = new Set(curation.suite_allowlist);
 check([...suiteIds].every((s) => allowlist.has(s)), `all ${suiteIds.size} manifest suites are in curation.suite_allowlist`);
