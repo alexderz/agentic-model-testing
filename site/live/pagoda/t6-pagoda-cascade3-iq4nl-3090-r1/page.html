@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxel Japanese Pagoda</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #e0f0ff; }
+        canvas { display: block; }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #333;
+            font-family: sans-serif;
+            background: rgba(255, 255, 255, 0.7);
+            padding: 10px;
+            border-radius: 8px;
+            pointer-events: none;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="info">Voxel Pagoda Scene<br>Three.js + Procedural Generation</div>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Configuration ---
+        const sceneConfig = {
+            pagodaStories: 5,
+            treeCount: 6,
+            petalCount: 150
+        };
+
+        // --- Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xe0f0ff); // Soft sky blue
+        scene.fog = new THREE.Fog(0xe0f0ff, 20, 100);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(30, 25, 30);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- Lighting ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        sunLight.position.set(20, 40, 10);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 0.5;
+        sunLight.shadow.camera.far = 100;
+        sunLight.shadow.camera.left = -50;
+        sunLight.shadow.camera.right = 50;
+        sunLight.shadow.camera.top = 50;
+        sunLight.shadow.camera.bottom = -50;
+        scene.add(sunLight);
+
+        // --- Materials ---
+        const materials = {
+            stone: new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.9 }),
+            wood: new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.8 }),
+            roof: new THREE.MeshStandardMaterial({ color: 0x2c3e50, roughness: 0.6 }),
+            blossom: new THREE.MeshStandardMaterial({ color: 0xffb7c5, roughness: 0.7 }),
+            trunk: new THREE.MeshStandardMaterial({ color: 0x4a3728, roughness: 1 }),
+            water: new THREE.MeshStandardMaterial({ color: 0x4fa8c0, roughness: 0.2, transparent: true, opacity: 0.8 }),
+            torii: new THREE.MeshStandardMaterial({ color: 0xd94f4f, roughness: 0.7 }),
+            petal: new THREE.MeshStandardMaterial({ color: 0xffc0cb, roughness: 1 })
+        };
+
+        // --- Helper Function for Voxels ---
+        const box = (mat, x, y, z, w, h, d) => {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            return mesh;
+        };
+
+        // --- Build Pagoda ---
+        const pagodaGroup = new THREE.Group();
+        scene.add(pagodaGroup);
+
+        // Stone Platform
+        const platSize = 12;
+        const platHeight = 1;
+        pagodaGroup.add(box(materials.stone, 0, platHeight/2, 0, platSize, platHeight, platSize));
+
+        let currentWidth = 6;
+        let currentY = platHeight;
+
+        for (let i = 0; i < sceneConfig.pagodaStories; i++) {
+            // Main body of the story
+            pagodaGroup.add(box(materials.wood, 0, currentY + 2, 0, currentWidth, 4, currentWidth));
+
+            // Eaves/Roof (Simplified upturned look with overlapping boxes)
+            const roofY = currentY + 4;
+            const roofOverhang = currentWidth / 2 + 1;
+            
+            // Base of roof
+            pagodaGroup.add(box(materials.roof, 0, roofY, 0, roofOverhang * 2, 0.5, roofOverhang * 2));
+            
+            // Adding "upturned" corners
+            const cornerOffset = roofOverhang - 0.5;
+            pagodaGroup.add(box(materials.roof, -currentWidth/2 - 0.5, roofY + 0.5, -currentWidth/2 - 0.5, 1.5, 1.5, 1.5));
+            pagodaGroup.add(box(materials.roof, currentWidth/2 + 0.5, roofY + 0.5, -currentWidth/2 - 0.5, 1.5, 1.5, 1.5));
+            pagodaGroup.add(box(materials.roof, -currentWidth/2 - 0.5, roofY + 0.5, currentWidth/2 + 0.5, 1.5, 1.5, 1.5));
+            pagodaGroup.add(box(materials.roof, currentWidth/2 + 0.5, roofY + 0.5, currentWidth/2 + 0.5, 1.5, 1.5, 1.5));
+
+            currentY += 4.5; // Height per story
+            currentWidth -= 0.5; // Taper the pagoda
+        }
+
+        // Top Spire (Shibre)
+        const spireHeight = 6;
+        for(let i = 0; i < 5; i++) {
+            pagodaGroup.add(box(materials.stone, 0, currentY + i * 1.2, 0, 0.5, 1.2, 0.5));
+        }
+
+        // --- Build Torii Gate ---
+        const toriiGroup = new THREE.Group();
+        const toriiPos = { x: -12, z: -10 };
+        const toriiSize = { w: 6, h: 6, d: 1 };
+
+        toriiGroup.add(box(materials.torii, toriiPos.x, toriiSize.h/2, toriiPos.z, toriiSize.d, toriiSize.h, toriiSize.d));
+        toriiGroup.add(box(materials.torii, toriiPos.x + 4, toriiSize.h/2, toriiPos.z, toriiSize.d, toriiSize.h, toriiSize.d));
+        
+        // Top beams
+        toriiGroup.add(box(materials.torii, toriiPos.x + 2, toriiSize.h, toriiPos.z, toriiSize.w, 0.6, toriiSize.d));
+        toriiGroup.add(box(materials.torii, toriiPos.x + 2, toriiSize.h + 0.5, toriiPos.z, toriiSize.w + 1, 0.4, toriiSize.d));
+
+        scene.add(toriiGroup);
+
+        // --- Build Trees ---
+        const trees = [];
+        const treeGroup = new THREE.Group();
+        
+        for(let i=0; i<sceneConfig.treeCount; i++) {
+            const tx = (Math.random() - 0.5) * 40;
+            const tz = (Math.random() - 0.5) * 40;
+            // Keep trees away from center
+            if(Math.abs(tx) < 10 && Math.abs(tz) < 10) continue;
+
+            const tree = new THREE.Group();
+            
+            // Trunk
+            tree.add(box(materials.trunk, 0, 2, 0, 1.5, 4, 1.5));
+            
+            // Foliage (Blossom clusters)
+            for(let j=0; j<10; j++) {
+                const fx = (Math.random() - 0.5) * 4;
+                const fz = (Math.random() - 0.5) * 4;
+                const fy = 4 + Math.random() * 4;
+                const s = 2 + Math.random() * 1.5;
+                tree.add(box(materials.blossom, fx, fy, fz, s, s, s));
+            }
+            
+            tree.position.set(tx, 0, tz);
+            tree.rotation.y = Math.random() * Math.PI * 2;
+            treeGroup.add(tree);
+            trees.push(tree);
+        }
+        scene.add(treeGroup);
+
+        // --- Build Pond ---
+        const pondGroup = new THREE.Group();
+        const pondSize = { w: 10, h: 0.2, d: 10 };
+        const pondPos = { x: 15, z: 10 };
+
+        const pond = box(materials.water, pondPos.x, 0.1, pondPos.z, pondSize.w, pondSize.h, pondSize.d);
+        pond.receiveShadow = true;
+        pondGroup.add(pond);
+        scene.add(pondGroup);
+
+        // --- Petals System ---
+        const petals = [];
+        const petalGeo = new THREE.BoxGeometry(0.2, 0.2, 0.1);
+        
+        for (let i = 0; i < sceneConfig.petalCount; i++) {
+            const petal = new THREE.Mesh(petalGeo, materials.petal);
+            petal.position.set(
+                (Math.random() - 0.5) * 50,
+                Math.random() * 20,
+                (Math.random() - 0.5) * 50
+            );
+            petal.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+            scene.add(petal);
+            petals.push({
+                mesh: petal,
+                speed: 0.5 + Math.random() * 1.5,
+                drift: Math.random() * 0.1
+            });
+        }
+
+        // --- Camera Orbit Logic ---
+        let angle = 0;
+        const orbitRadius = 40;
+        const orbitHeight = 20;
+
+        function updateCamera() {
+            angle += 0.002;
+            camera.position.x = Math.cos(angle) * orbitRadius;
+            camera.position.z = Math.sin(angle) * orbitRadius;
+            camera.position.y = orbitHeight + Math.sin(angle * 0.5) * 5;
+            camera.lookAt(0, 10, 0);
+        }
+
+        // --- Animation Loop ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            // Update Camera
+            updateCamera();
+
+            // Animate Petals
+            petals.forEach(p => {
+                p.mesh.position.y -= p.speed * delta;
+                p.mesh.position.x += Math.sin(time * 2 + p.mesh.id) * p.drift * delta;
+
+                if (p.mesh.position.y < 0.2) {
+                    p.mesh.position.y = 15 + Math.random() * 10;
+                    p.mesh.position.x = (Math.random() - 0.5) * 50;
+                    p.mesh.position.z = (Math.random() - 0.5) * 50;
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

@@ -3,9 +3,10 @@
 // dynamic per-suite scorecard, clickable visual showcases, full run history, and engine probes.
 
 import {
-  el, clear, runFlagChips, repoLink, familyChip, verdictChip, rateChip, kindChip,
-  fmt, fmtTokS, fmtTtft, fmtCtx, fmtDuration, firstSentence, shortLabel, decodeFigure,
+  el, clear, runFlagChips, repoLink, familyChip, verdictChip, rateChip, kindChip, tierChip, harnessChip,
+  fmt, fmtTokS, fmtTtft, fmtCtx, fmtDuration, fmtTokens, fmtMemGb, firstSentence, shortLabel, decodeFigure,
 } from './dom.js';
+import { modelMemoryTier, modelMemoryGb, summarizeRunUsage } from './store.js';
 import { openViewer } from './viewer.js';
 import { openLabyrinth } from './labyrinth.js';
 
@@ -61,9 +62,9 @@ export async function openDrawer(modelId, store, { returnTo = null, onClose = nu
   headMeta.append(
     el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' } },
       familyChip(m.family, store.familyColor(m.family)),
+      tierChip(modelMemoryTier(m), true),
       m.uncensored ? kindChip('uncensored', 'cat-unc') : null,
-      m.vision && m.vision.supported ? kindChip(`Vision · ${m.vision.status || 'yes'}`, 'cat-vision') : null,
-      m.hosted ? kindChip('Hosted', 'cat-oneshot') : null),
+      m.vision && m.vision.supported ? kindChip(`Vision · ${m.vision.status || 'yes'}`, 'cat-vision') : null),
     el('h2', { id: 'drawer-title', style: { fontSize: '1.2rem', lineHeight: '1.25' } }, m.short_label || m.label || m.id),
     el('p', { class: 'muted', style: { fontSize: '0.8rem', marginTop: '3px' } }, m.label !== m.short_label ? m.label : m.id),
     ...(m.doc_url ? [el('div', { style: { marginTop: '6px', fontSize: '0.8rem' } }, repoLink(m.doc_url, 'View GitHub model card ↗'))] : []),
@@ -107,11 +108,13 @@ function renderDrawerBody(body, m, store, onSelectModel) {
       laneCard('short-benchmark', sp.short_benchmark))));
 
   // 3. Hardware & Serving Specs
+  const memGb = modelMemoryGb(m);
   const specs = [
     ['Base Weights', m.base],
     ['Architecture', m.arch],
     ['Quantization', m.quant],
     ['Engine', m.engine],
+    ['Memory Footprint', memGb != null ? fmtMemGb(memGb, m.memory_source, true) : (m.hosted ? 'Hosted API' : '—')],
     ['Context / KV', `${fmtCtx(m.ctx)} · ${m.kv || '—'}`],
     ['GPU / Placement', `${m.gpu_profile || '—'} · ${m.placement || '—'}`],
     ['Vision', m.vision && m.vision.label ? m.vision.label : 'Text-only'],
@@ -182,8 +185,23 @@ function renderDrawerBody(body, m, store, onSelectModel) {
       strip));
   }
 
-  // 6. Full Run History
+  // 6. Full Run History (with per-harness median Output Tokens & Time per Task — never pooled)
   if (runs.length) {
+    const canonByHarness = new Map();
+    for (const r of runs) {
+      if (r.tier === 'sweep') continue;
+      const hf = (r.harness && r.harness.family) || 'Other';
+      if (!canonByHarness.has(hf)) canonByHarness.set(hf, []);
+      canonByHarness.get(hf).push(r);
+    }
+    const usageStrip = el('div', { class: 'drawer-usage-strip' });
+    for (const [hf, list] of canonByHarness.entries()) {
+      const us = summarizeRunUsage(list);
+      usageStrip.appendChild(el('div', { class: 'drawer-usage-pill' },
+        harnessChip(hf),
+        el('span', { class: 'mono', style: { fontSize: '0.75rem' } },
+          `Med ${fmtTokens(us.medianTokensOut)} tok · ${fmtDuration(us.medianWallS)} (${list.length} canon)`)));
+    }
     const sorted = runs.slice().sort((a, b) => String(b.finished_at || '').localeCompare(String(a.finished_at || '')));
     const runList = el('div', { class: 'drawer-runs' });
     sorted.forEach((r) => {
@@ -202,7 +220,7 @@ function renderDrawerBody(body, m, store, onSelectModel) {
           el('span', { class: 'mono muted', style: { fontSize: '0.72rem' } }, r.finished_at || '')),
         el('div', { class: 'mono muted', style: { fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' } },
           rateChip(spR.rate_kind || 'agent-run'),
-          el('span', {}, `${fmtTokS(spR.tok_s)} · TTFT ${fmtTtft(spR.ttft_s)} · ${fmtDuration(spR.wall_s)}`),
+          el('span', {}, `${fmtTokS(spR.tok_s)} · TTFT ${fmtTtft(spR.ttft_s)} · ${spR.tokens_out != null ? fmtTokens(spR.tokens_out) + ' tok' : '— tok'} · ${fmtDuration(spR.wall_s)}`),
           decodeFigure(spR),
           h.family ? el('span', {}, `${h.family}${h.version ? ' ' + h.version : ''}`) : null),
         r.note ? el('details', { class: 'fold' },
@@ -211,6 +229,7 @@ function renderDrawerBody(body, m, store, onSelectModel) {
     });
     body.appendChild(el('section', {},
       el('div', { class: 'drawer-section-title' }, `Run History (${runs.length})`),
+      usageStrip.childNodes.length ? usageStrip : null,
       runList));
   }
 

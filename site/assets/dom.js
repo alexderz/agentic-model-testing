@@ -159,6 +159,27 @@ export const RATE_META = {
   'short-benchmark': { label: 'Short Bench', cls: 'rate-bench' },
 };
 
+export const MEMORY_TIER_META = {
+  'le-16gb': { label: '≤ 16 GB', short: '≤16 GB', cls: 'tier-16' },
+  '24gb': { label: '24 GB', short: '24 GB', cls: 'tier-24' },
+  '32gb': { label: '32 GB', short: '32 GB', cls: 'tier-32' },
+  'dual-48-56gb': { label: '48–56 GB / Dual', short: 'Dual 56 GB', cls: 'tier-dual' },
+  'host-offload': { label: 'Host-offloaded / RAM', short: 'RAM Offload', cls: 'tier-ram' },
+  hosted: { label: 'Hosted API', short: 'Hosted', cls: 'tier-hosted' },
+};
+
+export function tierChip(tier, compact = false) {
+  const m = MEMORY_TIER_META[tier];
+  if (!m) return el('span', { class: 'chip tier-unknown' }, 'Unknown tier');
+  return el('span', { class: `chip ${m.cls}` }, compact ? m.short : m.label);
+}
+
+export function harnessChip(family) {
+  if (!family) return el('span', { class: 'chip' }, 'Unknown');
+  const cls = family === 'Oh My Pi' ? 'cat-agentic' : family === 'Direct HTTP' ? 'cat-oneshot' : '';
+  return el('span', { class: `chip ${cls}`.trim() }, family);
+}
+
 export function rateChip(rateKind) {
   const m = RATE_META[rateKind] || { label: rateKind || 'Rate', cls: 'rate-agent' };
   return el('span', { class: `chip ${m.cls}` }, m.label);
@@ -235,6 +256,22 @@ export function fmtDuration(sec) {
   const mins = s / 60;
   if (mins < 90) return `${mins.toFixed(mins >= 10 ? 0 : 1)}m`;
   return `${(mins / 60).toFixed(1)}h`;
+}
+
+export function fmtTokens(n) {
+  if (n == null || !Number.isFinite(Number(n)) || Number(n) < 0) return '—';
+  const v = Number(n);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 100_000) return `${Math.round(v / 1000)}K`;
+  if (v >= 1_000) return `${(v / 1000).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+export function fmtMemGb(gb, source = null, verbose = false) {
+  if (gb == null || !Number.isFinite(Number(gb))) return '—';
+  const base = `${Number(gb).toFixed(1)} GB`;
+  if (!verbose || !source) return base;
+  return source === 'measured-vram' ? `${base} (measured VRAM)` : `${base} (est. weights + KV)`;
 }
 
 export function firstSentence(text, maxLen = 190) {

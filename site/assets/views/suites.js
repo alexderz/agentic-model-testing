@@ -4,9 +4,10 @@
 // explicit status labels, and tok/s + TTFT on every row.
 
 import {
-  el, clear, familyChip, verdictChip, rateChip, kindChip, runFlagChips,
-  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, firstSentence, shortLabel, revealList, decodeFigure,
+  el, clear, familyChip, verdictChip, rateChip, kindChip, runFlagChips, tierChip,
+  fmt, fmtInt, fmtTokS, fmtTtft, fmtDuration, fmtTokens, firstSentence, shortLabel, revealList, decodeFigure,
 } from '../dom.js';
+import { HARDWARE_FILTERS, matchesHardwareFilter, modelMemoryTier } from '../store.js';
 import { struggleBeeswarm, factPips, pairDumbbell, parallelBars } from '../charts.js';
 import { openViewer } from '../viewer.js';
 import { openLabyrinth } from '../labyrinth.js';
@@ -24,7 +25,7 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
   }
 
   let activeSuiteId = (route.suiteId && store.suiteOf(route.suiteId)) ? route.suiteId : suites[0].id;
-  const state = { harness: 'all', status: 'all', tier: 'canon', sort: 'score', q: '' };
+  const state = { hardware: 'all', harness: 'all', status: 'all', tier: 'canon', sort: 'score', q: '' };
 
   // Build showcase lookup by run_id so T5/T6/T7/T8 rows can directly launch viewers
   const showcaseByRun = new Map();
@@ -94,7 +95,11 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
         miniKpi('◐ Partial', fmtInt(c.partial ?? allRuns.filter((r) => r.status === 'partial').length)),
         miniKpi('✕ Fail', fmtInt(c.fail ?? allRuns.filter((r) => r.status === 'fail').length)))));
 
-    // Filter Bar (with Harness identity!)
+    // Filter Bar (with Hardware Tier & Harness identity!)
+    const selHw = el('select', {},
+      el('option', { value: 'all' }, 'All hardware'),
+      ...HARDWARE_FILTERS.filter((h) => h.id !== 'all').map((h) => el('option', { value: h.id }, h.label)));
+    selHw.value = state.hardware;
     const harnesses = [...new Set(allRuns.map((r) => r.harness && r.harness.family).filter(Boolean))].sort();
     const selHarness = el('select', {}, el('option', { value: 'all' }, 'All harnesses'), ...harnesses.map((h) => el('option', { value: h }, h)));
     selHarness.value = state.harness;
@@ -113,12 +118,15 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
       el('option', { value: 'score' }, 'Best verdict / score'),
       el('option', { value: 'tps' }, 'Fastest tok/s'),
       el('option', { value: 'ttft' }, 'Lowest TTFT'),
+      el('option', { value: 'tokens' }, 'Fewest tokens out'),
+      el('option', { value: 'wall' }, 'Shortest wall time'),
       el('option', { value: 'newest' }, 'Newest first'));
     selSort.value = state.sort;
     const inpQ = el('input', { type: 'search', placeholder: 'Model, case, harness, or note…', value: state.q });
     const countOut = el('output', { class: 'filter-count', 'aria-live': 'polite' });
 
     const fBar = el('form', { class: 'filter-bar', 'aria-label': `Filter Test ${suite.number} runs` },
+      el('label', {}, 'Hardware', selHw),
       el('label', {}, 'Harness', selHarness),
       el('label', {}, 'Status', selStatus),
       el('label', {}, 'Tier', selTier),
@@ -132,6 +140,7 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
     bodyMount.append(fBar, vizMount, listMount);
 
     const refresh = () => {
+      state.hardware = selHw.value;
       state.harness = selHarness.value;
       state.status = selStatus.value;
       state.tier = selTier.value;
@@ -140,6 +149,7 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
 
       let rows = allRuns.slice();
       if (state.tier === 'canon') rows = rows.filter((r) => r.tier !== 'sweep');
+      if (state.hardware !== 'all') rows = rows.filter((r) => matchesHardwareFilter(store.modelOf(r.model_id), state.hardware));
       if (state.harness !== 'all') rows = rows.filter((r) => r.harness && r.harness.family === state.harness);
       if (state.status !== 'all') rows = rows.filter((r) => r.status === state.status);
       if (state.q) {
@@ -154,6 +164,8 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
       rows.sort((a, b) => {
         if (state.sort === 'tps') return ((b.speed && b.speed.tok_s) || -1) - ((a.speed && a.speed.tok_s) || -1);
         if (state.sort === 'ttft') return ((a.speed && a.speed.ttft_s) ?? 9999) - ((b.speed && b.speed.ttft_s) ?? 9999);
+        if (state.sort === 'tokens') return ((a.speed && a.speed.tokens_out) ?? 1e12) - ((b.speed && b.speed.tokens_out) ?? 1e12);
+        if (state.sort === 'wall') return ((a.speed && a.speed.wall_s) ?? 1e12) - ((b.speed && b.speed.wall_s) ?? 1e12);
         if (state.sort === 'newest') return String(b.finished_at || '').localeCompare(String(a.finished_at || ''));
         const dr = rankStatus(b.status) - rankStatus(a.status);
         if (dr !== 0) return dr;
@@ -167,7 +179,7 @@ export async function renderSuitesView(mount, store, route, { onSelectModel }) {
       renderSuiteRows(listMount, suite, rows, store, showcaseByRun, onSelectModel);
     };
 
-    [selHarness, selStatus, selTier, selSort].forEach((s) => s.addEventListener('change', refresh));
+    [selHw, selHarness, selStatus, selTier, selSort].forEach((s) => s.addEventListener('change', refresh));
     inpQ.addEventListener('input', refresh);
     refresh();
   }
@@ -275,7 +287,7 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
               ? verdictChip(mt.judgement_right ? 'pass' : 'fail', mt.judgement_right ? 'Judge OK' : 'Judge Wrong')
               : null,
             el('span', { class: 'mono muted', style: { fontSize: '0.74rem', marginLeft: 'auto' } },
-              `${fmtTokS(sp.tok_s)} · TTFT ${fmtTtft(sp.ttft_s)} · ${fmtDuration(sp.wall_s)}`,
+              `${fmtTokS(sp.tok_s)} · TTFT ${fmtTtft(sp.ttft_s)} · ${fmtTokens(sp.tokens_out)} tok · ${fmtDuration(sp.wall_s)}`,
               decodeFigure(sp) ? [' · ', decodeFigure(sp)] : null),
             r.note ? el('details', { class: 'fold', style: { flexBasis: '100%', marginTop: '2px' } },
               el('summary', {}, 'Grader note'),
@@ -380,7 +392,7 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
       el('th', {}, extraColLabel),
       el('th', {}, 'Harness'),
       el('th', { class: 'num' }, 'tok/s · TTFT'),
-      el('th', { class: 'num' }, 'Wall')));
+      el('th', { class: 'num' }, 'Tokens · Wall')));
     const tbody = el('tbody', {});
     for (const r of rows.slice(0, limit)) {
       const m = store.modelOf(r.model_id);
@@ -395,6 +407,7 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
             btn,
             el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px' } },
               familyChip(m.family, store.familyColor(m.family)),
+              tierChip(modelMemoryTier(m), true),
               r.tier === 'sweep' ? kindChip('sweep') : null),
             r.note ? el('details', { class: 'fold' }, el('summary', {}, 'Note'), el('p', {}, r.note)) : null)),
         el('td', { 'data-label': 'Status & Score' },
@@ -413,7 +426,10 @@ function renderSuiteRows(mount, suite, rows, store, showcaseByRun, onSelectModel
             el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, `TTFT ${fmtTtft(sp.ttft_s)}`),
             decodeFigure(sp),
             rateChip(sp.rate_kind || suite.rate_kind_default || 'agent-run'))),
-        el('td', { 'data-label': 'Wall', class: 'num' }, fmtDuration(sp.wall_s))));
+        el('td', { 'data-label': 'Tokens · Wall', class: 'num' },
+          el('div', { class: 'suite-cell', style: { alignItems: 'flex-end' } },
+            el('span', {}, sp.tokens_out != null ? `${fmtTokens(sp.tokens_out)} tok` : '—'),
+            el('span', { class: 'muted', style: { fontSize: '0.7rem' } }, fmtDuration(sp.wall_s))))));
     }
     tableShell.appendChild(el('table', { class: 'data-table' }, thead, tbody));
     const left = rows.length - limit;
