@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEC = importlib.util.spec_from_file_location("sync_canon", os.path.join(HERE, "sync_canon.py"))
@@ -282,6 +283,77 @@ check(mem_dual[1] == "estimated" and mem_dual[2] == "dual-48-56gb" and mem_dual[
 mem_offload = sc.derive_model_memory({"id": "nemochonk-nano-95b-strata-compact-3090", "family": "Mistral 5", "quant": "Strata Compact 2.92 bpw", "ctx": 262144, "gpu_profile": "rtx-3090", "placement": "hybrid-ram"}, [22000.0])
 check(mem_offload[1] == "estimated" and mem_offload[2] == "host-offload" and mem_offload[0] is not None and mem_offload[0] > 30.0,
       f"host-offloaded 95B MoE ignores single-card VRAM probe and reports full weight+KV footprint (got {mem_offload})")
+
+print("SSD frame discovery")
+with tempfile.TemporaryDirectory() as td:
+    # Case 1: frames/ subdir preferred over root frame-*.png
+    c1 = os.path.join(td, "sub")
+    os.makedirs(os.path.join(c1, "frames"))
+    open(os.path.join(c1, "frame-100.png"), "wb").close()
+    open(os.path.join(c1, "frames", "frame-1500.png"), "wb").close()
+    open(os.path.join(c1, "frames", "frame-5000.webp"), "wb").close()
+    pngs1, webps1 = sc.find_ssd_frame_files(c1)
+    check([os.path.basename(p) for p in pngs1] == ["frame-1500.png"]
+          and [os.path.basename(p) for p in webps1] == ["frame-5000.webp"],
+          f"frames/ subdir preferred over root (got {pngs1}, {webps1})")
+
+    # Case 2: fallback to case root when frames/ is absent; ignores view-*.png
+    c2 = os.path.join(td, "root")
+    os.makedirs(c2)
+    open(os.path.join(c2, "frame-1500.png"), "wb").close()
+    open(os.path.join(c2, "frame-5000.png"), "wb").close()
+    open(os.path.join(c2, "view-front.png"), "wb").close()
+    pngs2, webps2 = sc.find_ssd_frame_files(c2)
+    check([os.path.basename(p) for p in pngs2] == ["frame-1500.png", "frame-5000.png"] and webps2 == [],
+          f"falls back to root frame-*.png and skips view-*.png (got {pngs2}, {webps2})")
+
+    # Case 3: fallback to case root when frames/ exists but is empty
+    c3 = os.path.join(td, "empty_sub")
+    os.makedirs(os.path.join(c3, "frames"))
+    open(os.path.join(c3, "frame-100.png"), "wb").close()
+    pngs3, webps3 = sc.find_ssd_frame_files(c3)
+    check([os.path.basename(p) for p in pngs3] == ["frame-100.png"] and webps3 == [],
+          f"empty frames/ falls back to root frame-*.png (got {pngs3}, {webps3})")
+
+    # Case 4: no frames anywhere & non-existent ssd_dir
+    c4 = os.path.join(td, "none")
+    os.makedirs(c4)
+    check(sc.find_ssd_frame_files(c4) == ([], []), "missing frames returns empty lists")
+    check(sc.find_ssd_frame_files(os.path.join(td, "does-not-exist")) == ([], []),
+          "non-existent ssd_dir returns empty lists")
+
+    # Case 5: broken symlink and directory named frame-*.webp in frames/ are ignored -> fallback to root
+    c5 = os.path.join(td, "broken_and_dir")
+    os.makedirs(os.path.join(c5, "frames", "frame-100.webp"))
+    os.symlink(os.path.join(td, "missing-target.png"), os.path.join(c5, "frames", "frame-200.png"))
+    open(os.path.join(c5, "frame-1500.png"), "wb").close()
+    pngs5, webps5 = sc.find_ssd_frame_files(c5)
+    check([os.path.basename(p) for p in pngs5] == ["frame-1500.png"] and webps5 == [],
+          f"broken symlink and dir in frames/ ignored and falls back to root (got {pngs5}, {webps5})")
+
+    # Case 6: symlink escape on file and on frames/ subdir rejected
+    outside = os.path.join(td, "outside")
+    os.makedirs(outside)
+    outside_png = os.path.join(outside, "frame-999.png")
+    open(outside_png, "wb").close()
+    c6 = os.path.join(td, "escape")
+    os.makedirs(c6)
+    os.symlink(outside, os.path.join(c6, "frames"))
+    os.symlink(outside_png, os.path.join(c6, "frame-100.png"))
+    open(os.path.join(c6, "frame-500.png"), "wb").close()
+    pngs6, webps6 = sc.find_ssd_frame_files(c6)
+    check([os.path.basename(p) for p in pngs6] == ["frame-500.png"] and webps6 == [],
+          f"symlink escapes on frames/ dir and frame file rejected (got {pngs6}, {webps6})")
+
+    # Case 7: non-numeric / unsafe frame-* names rejected; same-stem png+webp both returned
+    c7 = os.path.join(td, "names")
+    os.makedirs(c7)
+    for nm in ("frame-..bad.webp", "frame-debug.png", "frame-1 2.png", "frame-1500.png", "frame-1500.webp"):
+        open(os.path.join(c7, nm), "wb").close()
+    pngs7, webps7 = sc.find_ssd_frame_files(c7)
+    check([os.path.basename(p) for p in pngs7] == ["frame-1500.png"]
+          and [os.path.basename(p) for p in webps7] == ["frame-1500.webp"],
+          f"unsafe/non-numeric frame-* names rejected; same-stem png+webp returned (got {pngs7}, {webps7})")
 
 print()
 if FAILED:

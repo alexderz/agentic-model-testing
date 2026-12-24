@@ -912,6 +912,49 @@ def safe_case_dir(base_dir: str, case_id: str) -> str | None:
     return target
 
 
+_SSD_FRAME_RE = re.compile(r"^frame-[0-9]+\.(png|webp)$")
+
+
+def find_ssd_frame_files(ssd_dir: str) -> tuple[list[str], list[str]]:
+    """Return (pngs, webps) for frame-<ms>.{png,webp} in ssd_dir/frames (preferred) or ssd_dir.
+
+    Strictly validates filenames against frame-<digits>.{png,webp}, rejects directories
+    and broken symlinks, and enforces realpath containment within ssd_dir.
+    """
+    if not ssd_dir or not os.path.isdir(ssd_dir):
+        return [], []
+    ssd_real = os.path.realpath(ssd_dir)
+    for candidate in (os.path.join(ssd_dir, "frames"), ssd_dir):
+        if not os.path.isdir(candidate):
+            continue
+        cand_real = os.path.realpath(candidate)
+        if not (cand_real == ssd_real or cand_real.startswith(ssd_real + os.sep)):
+            continue
+        try:
+            names = sorted(os.listdir(candidate))
+        except OSError:
+            continue
+        pngs: list[str] = []
+        webps: list[str] = []
+        for name in names:
+            m = _SSD_FRAME_RE.fullmatch(name)
+            if not m:
+                continue
+            p = os.path.join(candidate, name)
+            if not os.path.isfile(p):
+                continue
+            p_real = os.path.realpath(p)
+            if not p_real.startswith(ssd_real + os.sep):
+                continue
+            if m.group(1) == "png":
+                pngs.append(p)
+            else:
+                webps.append(p)
+        if pngs or webps:
+            return pngs, webps
+    return [], []
+
+
 def sync_visual_assets_for_case(
     lab_dir: str | None,
     suite_id: str,
@@ -971,11 +1014,10 @@ def sync_visual_assets_for_case(
                         warnings.append(f"skip live {set_name}/{case_id}: {reason}")
                     break
 
-        # Frames (PNG -> WebP via ffmpeg, or WebP copy), idempotent per frame
-        ssd_frames_dir = os.path.join(ssd_dir, "frames")
-        if os.path.isdir(ssd_frames_dir):
-            pngs = sorted(glob.glob(os.path.join(ssd_frames_dir, "frame-*.png")))
-            webps = sorted(glob.glob(os.path.join(ssd_frames_dir, "frame-*.webp")))
+        # Frames (PNG -> WebP via ffmpeg, or WebP copy), idempotent per frame.
+        # Prefer ssd_dir/frames/, falling back to ssd_dir root for one-shot renderers.
+        pngs, webps = find_ssd_frame_files(ssd_dir)
+        if pngs or webps:
             for wp in webps:
                 dst = os.path.join(frame_dir, os.path.basename(wp))
                 if not os.path.isfile(dst):
