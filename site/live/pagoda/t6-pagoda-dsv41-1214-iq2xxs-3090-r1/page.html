@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voxel Japanese Pagoda</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0d14; }
+  canvas { display: block; }
+  #hint {
+    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+    color: rgba(255,255,255,0.55); font: 12px/1.4 system-ui, sans-serif;
+    letter-spacing: 0.08em; user-select: none; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="hint"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ------------------------------------------------------------------ */
+/*  Renderer / Scene / Camera                                          */
+/* ------------------------------------------------------------------ */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x6a7f9c, 60, 160);
+
+// gradient-ish sky via large sphere
+const skyGeo = new THREE.SphereGeometry(220, 32, 16);
+const skyBuf = new Float32Array(skyGeo.attributes.position.count * 3);
+{
+  const pos = skyGeo.attributes.position;
+  const cTop = new THREE.Color(0x2f6fb0);
+  const cMid = new THREE.Color(0x8fb7dd);
+  const cBot = new THREE.Color(0xdce8f2);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 220; // -1..1
+    let c;
+    if (y > 0.15) c = cMid.clone().lerp(cTop, THREE.MathUtils.clamp((y - 0.15) / 0.85, 0, 1));
+    else c = cBot.clone().lerp(cMid, THREE.MathUtils.clamp((y + 1) / 1.15, 0, 1));
+    skyBuf[i * 3] = c.r; skyBuf[i * 3 + 1] = c.g; skyBuf[i * 3 + 2] = c.b;
+  }
+  // approximate sRGB -> linear
+  for (let i = 0; i < skyBuf.length; i++) skyBuf[i] = Math.pow(skyBuf[i], 2.2);
+}
+skyGeo.setAttribute('color', new THREE.BufferAttribute(skyBuf, 3));
+const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false }));
+scene.add(sky);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 400);
+camera.position.set(26, 18, 30);
+
+// camera flies slowly on its own; OrbitControls handles user interaction
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 7, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 8;
+controls.maxDistance = 80;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.enablePan = false;
+
+/* ------------------------------------------------------------------ */
+/*  Lighting                                                           */
+/* ------------------------------------------------------------------ */
+const hemi = new THREE.HemisphereLight(0xbfd6ee, 0x4b5a4a, 0.55);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xffe7c2, 2.4);
+sun.position.set(-38, 44, 30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 180;
+sun.shadow.camera.left = -60;
+sun.shadow.camera.right = 60;
+sun.shadow.camera.top = 60;
+sun.shadow.camera.bottom = -60;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.02;
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0x9ec6ff, 0.5);
+fill.position.set(40, 20, -35);
+scene.add(fill);
+
+/* ------------------------------------------------------------------ */
+/*  Voxel helper                                                       */
+/* ------------------------------------------------------------------ */
+const UNIT = 1; // voxel size
+
+const worldGroup = new THREE.Group();
+worldGroup.name = 'World';
+scene.add(worldGroup);
+
+// Collect boxes per material bucket -> merge into instanced meshes
+const buckets = new Map(); // matKey -> { material, items:[{x,y,z,sx,sy,sz,cx,cy,cz}] }
+const materials = {};
+const matCache = new Map();
+
+function mat(colorHex, opts = {}) {
+  const key = colorHex + '|' + JSON.stringify(opts);
+  if (matCache.has(key)) return matCache.get(key);
+  const m = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(colorHex),
+    roughness: opts.roughness ?? 0.85,
+    metalness: opts.metalness ?? 0.04,
+    flatShading: true,
+    emissive: opts.emissive ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
+    emissiveIntensity: opts.emissiveIntensity ?? 0
+  });
+  matCache.set(key, m);
+  return m;
+}
+
+// push a single cube
+function cube(x, y, z, sx, sy, sz, colorHex, opts) {
+  const key = colorHex + '|' + JSON.stringify(opts || {});
+  if (!buckets.has(key)) buckets.set(key, { material: mat(colorHex, opts || {}), items: [] });
+  buckets.get(key).items.push({ x, y, z, sx, sy, sz });
+}
+
+// push a cube at integer voxel grid coordinate with unit size
+function vcube(gx, gy, gz, colorHex, opts) {
+  cube(gx * UNIT, gy * UNIT + UNIT * 0.5, gz * UNIT, UNIT, UNIT, UNIT, colorHex, opts);
+}
+
+// push a box of voxel dims centered at grid coords
+function vbox(gx, gy, gz, sxs, sys, szs, colorHex, opts) {
+  cube(gx * UNIT, gy * UNIT + (sys * UNIT) / 2, gz * UNIT, sxs * UNIT, sys * UNIT, szs * UNIT, colorHex, opts);
+}
+
+// Build InstancedMesh per bucket, then add to world
+function flushBuckets(parent) {
+  let totalCubes = 0;
+  for (const { material, items } of buckets.values()) {
+    const geom = new THREE.BoxGeometry(1, 1, 1);
+    const inst = new THREE.InstancedMesh(geom, material, items.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.scale.set(it.sx, it.sy, it.sz);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      totalCubes++;
+    }
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    parent.add(inst);
+  }
+  buckets.clear();
+  return totalCubes;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Palette                                                             */
+/* ------------------------------------------------------------------ */
+const C = {
+  grass:      0x6ba34a,
+  grassDark:  0x537f39,
+  dirt:       0x7a5c3a,
+  stone:      0x9b9a93,
+  stoneDark:  0x7d7c75,
+  stoneLight: 0xb8b7ae,
+  moss:       0x5d8f4a,
+
+  wood:       0x8a4b2c,
+  woodDark:   0x6a3a22,
+  woodLight:  0xa2603a,
+  plaster:    0xe9e2d2,
+  plasterShade: 0xd9d1c0,
+  roofDark:   0x372b33,
+  roofMid:    0x4a3a44,
+  roofTrim:   0x2a1f26,
+  gold:       0xd7b04b,
+  goldDark:   0xa8862f,
+  bronze:     0x6f5a45,
+  lacquerRed: 0xbb3b2f,
+  lacquerRedDark: 0x8e2a22,
+
+  blossom:    0xf6bdd3,
+  blossomDeep:0xe993b7,
+  blossomPale:0xfde2ee,
+  trunk:      0x5b4030,
+  trunkDark:  0x463123,
+
+  water:      0x3f7fa6,
+  waterDeep:  0x2c5f83,
+  lily:       0x6fae4d,
+  sakuraLily: 0xf7c0d6,
+
+  torii:      0xc2392b,
+  toriiDark:  0x8f231a,
+  toriiBlack:0x221a17,
+
+  pagodaFloor: 0x2b2b34
+};
+
+/* ------------------------------------------------------------------ */
+/*  Terrain base                                                       */
+/* ------------------------------------------------------------------ */
+// Ground: layered voxel field of grass and dirt, gently stepped
+{
+  const R = 26;
+  // top grass layer with variation
+  const grassA = C.grass;
+  const grassB = C.grassDark;
+  const moss = C.moss;
+  for (let x = -R; x <= R; x++) {
+    for (let z = -R; z <= R; z++) {
+      const dist = Math.sqrt(x * x + z * z);
+      if (dist > R - 3) continue;
+      // slight elevation step outward -> hill-like disc
+      const elev = dist < 4 ? 0 : (dist < 9 ? 0 : (dist < 16 ? 1 : 2));
+      // choose color: darker on outer ring
+      if (elev === 0) {
+        // grass, with occasional moss
+        const n = Math.sin(x * 1.3 + z * 0.7) * 0.5 + 0.5;
+        vcube(x, 0, z, (n > 0.78 ? grassA : (n < 0.22 ? moss : grassB)));
+      } else if (elev === 1) {
+        const n = Math.sin(x * 0.9 - z * 1.1) * 0.5 + 0.5;
+        vcube(x, 1, z, (n > 0.8 ? grassA : (n < 0.25 ? moss : grassB)));
+        // dirt below
+        vcube(x, 0, z, C.dirt);
+      } else {
+        // hill ring, 2 tall
+        vcube(x, 2, z, C.grassDark);
+        vcube(x, 1, z, C.grass);
+        vcube(x, 0, z, C.dirt);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Stone platform for pagoda                                          */
+/* ------------------------------------------------------------------ */
+{
+  const P = 9; // half-size of platform footprint
+  const baseY = 0;
+  for (let x = -P; x <= P; x++) {
+    for (let z = -P; z <= P; z++) {
+      // edge detail: darker stone border
+      const isEdge = (Math.abs(x) === P || Math.abs(z) === P);
+      const isCorner = (Math.abs(x) === P && Math.abs(z) === P);
+      // two-step platform: main layer + raised inner layer
+      vcube(x, baseY, z, isCorner ? C.stoneLight : (isEdge ? C.stoneDark : C.stone));
+    }
+  }
+  // second tier (smaller), 1 up
+  const P2 = 7;
+  for (let x = -P2; x <= P2; x++) {
+    for (let z = -P2; z <= P2; z++) {
+      const isEdge = (Math.abs(x) === P2 || Math.abs(z) === P2);
+      vcube(x, baseY + 1, z, isEdge ? C.stoneDark : C.stone);
+    }
+  }
+  // third tier (smaller), 1 up -> pagoda is centered on this
+  const P3 = 6;
+  for (let x = -P3; x <= P3; x++) {
+    for (let z = -P3; z <= P3; z++) {
+      vcube(x, baseY + 2, z, C.stoneLight);
+    }
+  }
+  // decorative steps at front (south, +Z)
+  for (let s = 0; s < 3; s++) {
+    for (let x = -2; x <= 2; x++) {
+      vcube(x, baseY + s, P3 + 2 - s, s === 0 ? C.stoneDark : C.stoneLight);
+    }
+  }
+}
+
+const PLATFORM_TOP = 3; // in voxel levels: baseY 0,1,2 => top surface height = 2+1*UNIT? careful
+// After building, top surface of stone platform is at y ≈ 3*? We'll compute carefully below.
+// Voxel cube center at gy*UNIT + UNIT*0.5; top of a voxel at gy+1 in voxel units.
+// Platform's top voxel layer is gy = 2 => top surface at y = UNIT * 3 = 3.
+const PLAT_Y = 3.0; // y where pagoda's first wooden floor sits
+
+/* ------------------------------------------------------------------ */
+/*  Five-story pagoda                                                  */
+/* ------------------------------------------------------------------ */
+// The pagoda is build from voxel layers stacked along +Y.
+// We build each story: floor wood band, walls (plaster + wood posts),
+// a wide upturned eave roof (with corner lifting), and gold trim.
+// Story widths shrink upward.
+
+const pagoda = new THREE.Group();
+worldGroup.add(pagoda);
+
+const pagodaBucketsBackup = new Map(); // not needed; flush at end globally
+
+// For ease, we just push cubes via cube() with direct coordinates and y offsets.
+
+function buildPagoda() {
+  let y = PLAT_Y; // base y (world units) where story sits
+
+  const storyWidths = [14, 12, 10, 9, 8]; // full width per story (voxels)
+  const storyHeights = [4, 3.2, 3.0, 2.8, 2.6]; // wall height
+  const roofProjections = [2.6, 2.4, 2.2, 2.0, 1.8]; // voxels beyond wall
+
+  const floorWood = C.wood;
+  const floorWoodDark = C.woodDark;
+
+  for (let s = 0; s < storyWidths.length; s++) {
+    const W = storyWidths[s];
+    const half = W / 2;
+    const wallH = storyHeights[s];
+
+    // ---- floor / deck band (voxels) ----
+    const floorThickness = 0.9; // in voxels (world units)
+    const floorLevels = Math.max(1, Math.round(floorThickness));
+    for (let fy = 0; fy < floorLevels; fy++) {
+      const yy = y + fy * UNIT + UNIT * 0.5;
+      // floor plate spanning slightly wider than wall footprint (a small balcony)
+      const balc = s === 0 ? 1.2 : 0.9;
+      const sx = (W + balc * 2) * UNIT;
+      const sz = (W + balc * 2) * UNIT;
+      cube(0, yy, 0, sx, UNIT, sz, fy === 0 ? floorWoodDark : floorWood);
+    }
+
+    // ---- walls: plaster panels + wooden posts at corners and mid-edges ----
+    const wallStartY = y + floorLevels * UNIT;
+    const wallLen = wallH * UNIT;
+    const wallMidY = wallStartY + wallLen / 2;
+
+    // 4 walls as boxes
+    const wallThick = 0.5 * UNIT;
+    // Front (+Z) and back (-Z)
+    cube(0, wallMidY, half * UNIT + wallThick * 0.5, W * UNIT, wallLen, wallThick, C.plaster);
+    cube(0, wallMidY, -half * UNIT - wallThick * 0.5, W * UNIT, wallLen, wallThick, C.plasterShade);
+    // Left (-X) and right (+X)
+    cube(-half * UNIT - wallThick * 0.5, wallMidY, 0, wallThick, wallLen, W * UNIT, C.plasterShade);
+    cube(half * UNIT + wallThick * 0.5, wallMidY, 0, wallThick, wallLen, W * UNIT, C.plaster);
+
+    // corner posts (red-brown)
+    const postW = 0.8 * UNIT;
+    for (const [cx, cz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+      const px = cx * (half - 0.4) * UNIT;
+      const pz = cz * (half - 0.4) * UNIT;
+      cube(px, wallMidY, pz, postW, wallLen, postW, C.woodDark);
+    }
+    // mid-edge posts
+    const midPostW = 0.6 * UNIT;
+    for (const c of [-0.5, 0.5]) {
+      cube(c * W * UNIT, wallMidY, half * UNIT, midPostW, wallLen, midPostW, C.woodDark);
+      cube(c * W * UNIT, wallMidY, -half * UNIT, midPostW, wallLen, midPostW, C.woodDark);
+      cube(half * UNIT, wallMidY, c * W * UNIT, midPostW, wallLen, midPostW, C.woodDark);
+      cube(-half * UNIT, wallMidY, c * W * UNIT, midPostW, wallLen, midPostW, C.woodDark);
+    }
+
+    // ---- horizontal wood rail / band at top of wall and a dark band at bottom ----
+    const railH = 0.35 * UNIT;
+    cube(0, wallStartY + 0.3, half * UNIT, W * UNIT, railH, 0.35 * UNIT, C.woodDark);
+    cube(0, wallStartY + 0.3, -half * UNIT, W * UNIT, railH, 0.35 * UNIT, C.woodDark);
+    cube(half * UNIT, wallStartY + 0.3, 0, 0.35 * UNIT, railH, W * UNIT, C.woodDark);
+    cube(-half * UNIT, wallStartY + 0.3, 0, 0.35 * UNIT, railH, W * UNIT, C.woodDark);
+
+    // a small window / lattice on front wall (a few gold/wood cubes)
+    // Front lattice: horizontal slats
+    for (let k = -1; k <= 1; k += 1) {
+      for (let l = -1; l <= 1; l++) {
+        if (k === 0 && l === 0) continue;
+        cube(k * 1.3 * UNIT, wallMidY + 0.5, half * UNIT + wallThick, 0.25 * UNIT, 0.9 * UNIT, 0.2 * UNIT, C.woodDark);
+      }
+    }
+    // central emblem
+    cube(0, wallMidY + 0.5, half * UNIT + wallThick, 0.5 * UNIT, 0.5 * UNIT, 0.25 * UNIT, C.goldDark);
+
+    // ---- roof: upturned eaves with layered voxels ----
+    const roofProj = roofProjections[s];
+    const roofThickness = 0.45 * UNIT;
+    const roofStartY = wallStartY + wallLen;
+    // We'll build roof as a stack of "rings" of voxels, each wider as it goes down.
+    // The eaves flare outward toward the bottom and lift at the corners.
+    // First, roof main square slabs layered outward.
+    const layers = Math.ceil(roofProj * 1.2);
+    for (let L = 0; L < layers; L++) {
+      const t = L / layers;              // 0 (bottom) .. 1 (top)
+      const w = W + roofProj * 2 * (1 - t) + 1.2;  // bottom widest
+      const sx = Math.max(0.5, w) * UNIT;
+      const sz = sx;
+      const yy = roofStartY + L * roofThickness + roofThickness * 0.5;
+      const col = L === layers - 1 ? C.roofTrim : (L % 2 === 0 ? C.roofDark : C.roofMid);
+      // big square roof slab
+      cube(0, yy, 0, sx, roofThickness, sz, col);
+    }
+
+    // upturned corner tips: stack small cubes rising up and out at each corner
+    const tipBaseW = W + roofProj * 2 + 1.2;
+    const tipOffset = tipBaseW / 2;
+    for (const [sxSign, szSign] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      for (let k = 0; k < 4; k++) {
+        const out = (k + 1) * 0.55 * UNIT;
+        const up = k * 0.55 * UNIT;
+        const px = sxSign * (tipOffset * UNIT * 0.92 + out);
+        const pz = szSign * (tipOffset * UNIT * 0.92 + out);
+        cube(px, roofStartY + up + roofThickness, pz,
+          0.9 * UNIT, roofThickness * 0.9, 0.9 * UNIT,
+          k % 2 === 0 ? C.roofTrim : C.roofMid);
+      }
+      // little gold ornament at the very corner tip
+      const gx = sxSign * (tipOffset * UNIT * 0.92 + 4 * 0.55 * UNIT + 0.5);
+      const gz = szSign * (tipOffset * UNIT * 0.92 + 4 * 0.55 * UNIT + 0.5);
+      cube(gx, roofStartY + 4 * 0.55 * UNIT + roofThickness * 0.2, gz,
+            0.55 * UNIT, 0.55 * UNIT, 0.55 * UNIT, C.gold);
+    }
+
+    // small gold ridge / beam under the roof (decorative eave band)
+    const bandW = (W + roofProj * 2 + 1.2) * UNIT;
+    cube(0, roofStartY - 0.15 * UNIT, 0, bandW * 0.98, 0.3 * UNIT, 0.3 * UNIT, C.goldDark);
+    cube(0, roofStartY - 0.15 * UNIT, 0, 0.3 * UNIT, 0.3 * UNIT, bandW * 0.98, C.goldDark);
+
+    // ---- advance y for next story ----
+    // next story sits on top of this roof's central region (roof top)
+    y = roofStartY + layers * roofThickness;
+  }
+
+  // ---- top roof & spire (sorin) ----
+  const topW = storyWidths[storyWidths.length - 1];
+  const topRoofStart = y;
+  // build a wider top roof (the "mokko" roof) similar to others but bigger projection
+  const topProj = 2.2;
+  const topLayers = 5;
+  const topWidest = topW + topProj * 2 + 1.5;
+  for (let L = 0; L < topLayers; L++) {
+    const t = L / topLayers;
+    const w = topWidest * (1 - t * 0.8);
+    const yy = topRoofStart + L * 0.45 * UNIT + 0.225 * UNIT;
+    cube(0, yy, 0, w * UNIT, 0.45 * UNIT, w * UNIT, L === topLayers - 1 ? C.roofTrim : (L % 2 === 0 ? C.roofDark : C.roofMid));
+  }
+  // upturned corner tips again, slightly larger
+  const tipOff = (topWidest / 2) * UNIT * 0.92;
+  for (const [sxSign, szSign] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    for (let k = 0; k < 5; k++) {
+      const out = (k + 1) * 0.62 * UNIT;
+      const up = k * 0.62 * UNIT;
+      cube(sxSign * (tipOff + out), topRoofStart + up + 0.2 * UNIT, szSign * (tipOff + out),
+        0.9 * UNIT, 0.45 * UNIT, 0.9 * UNIT, k % 2 === 0 ? C.roofTrim : C.roofMid);
+    }
+    cube(sxSign * (tipOff + 5 * 0.62 * UNIT + 0.5), topRoofStart + 5 * 0.62 * UNIT, szSign * (tipOff + 5 * 0.62 * UNIT + 0.5),
+      0.6 * UNIT, 0.6 * UNIT, 0.6 * UNIT, C.gold);
+  }
+
+  // ---- spire stack (sorin): bronze rings + pole + gold finial ----
+  const spireBaseY = topRoofStart + topLayers * 0.45 * UNIT;
+  // central pole (bronze) as thin cubes stacked
+  const poleH = 6.5;
+  const poleW = 0.35;
+  cube(0, spireBaseY + poleH * UNIT * 0.5, 0, poleW * UNIT, poleH * UNIT, poleW * UNIT, C.bronze);
+  // rings: 3-5 flat squares that stick out (voxel ring feel)
+  for (let r = 0; r < 6; r++) {
+    const ry = spireBaseY + (0.9 + r * 0.85) * UNIT;
+    const rw = (1.7 - r * 0.22) * UNIT;
+    cube(0, ry, 0, rw, 0.28 * UNIT, rw, r === 0 ? C.gold : (r % 2 === 0 ? C.goldDark : C.bronze));
+    // cross pieces to make it look like a ring/pagoda finial
+    cube(0, ry, 0, rw * 0.95, 0.28 * UNIT, 0.32 * UNIT, C.gold);
+    cube(0, ry, 0, 0.32 * UNIT, 0.28 * UNIT, rw * 0.95, C.gold);
+  }
+  // top finial ball / jewel (gold cluster of cubes)
+  const finY = spireBaseY + (0.9 + 6 * 0.85 + 0.5) * UNIT;
+  const finR = 0.55 * UNIT;
+  for (const [dx, dy, dz] of [[0,0,0],[1,0,0],[-1,0,0],[0,1,0],[0,0,1],[0,0,-1]]) {
+    cube(dx * finR, finY + dy * finR, dz * finR, 0.5 * UNIT, 0.5 * UNIT, 0.5 * UNIT, C.gold);
+  }
+}
+buildPagoda();
+
+/* ------------------------------------------------------------------ */
+/*  Torii gate                                                         */
+/* ------------------------------------------------------------------ */
+{
+  const zPos = 13.0;   // in front, along +Z
+  const xOff = 0;
+  // Two pillars
+  const pillarW = 1.6;
+  const pillarH = 9.0;
+  for (const sx of [-1, 1]) {
+    const px = xOff + sx * 3.2;
+    // bottom base
+    cube(px, 1.0, zPos, pillarW, 2.0, pillarW, C.toriiBlack);
+    // main shaft
+    for (let k = 0; k < pillarH / 1.2; k++) {
+      cube(px, 1.0 + k * 1.2 + 0.6, zPos, pillarW, 1.2, pillarW, C.torii);
+    }
+    // top small capital
+    cube(px, 1.0 + pillarH + 0.4, zPos, pillarW + 0.3, 0.5, pillarW + 0.3, C.toriiBlack);
+  }
+  // top curved lintel (kasagi) — stacked voxels forming upturned ends
+  const lintelY = 1.0 + pillarH + 1.0;
+  const lintelW = 9.0;
+  for (let i = -Math.floor(lintelW / 2); i <= Math.floor(lintelW / 2); i++) {
+    cube(xOff + i, lintelY, zPos, 1.0, 0.9, 1.9, C.torii);
+  }
+  // second lintel below (nuki) with small protruding ends
+  const nukiY = 1.0 + pillarH - 1.2;
+  for (let i = -Math.floor(lintelW / 2 - 1); i <= Math.floor(lintelW / 2 - 1); i++) {
+    cube(xOff + i, nukiY, zPos, 1.0, 0.6, 1.3, C.toriiDark);
+  }
+  // upward curve at ends: small stack rising
+  for (const dir of [-1, 1]) {
+    const endX = dir * (lintelW / 2 + 0.5);
+    let y = lintelY;
+    for (let k = 0; k < 3; k++) {
+      y += 0.7;
+      cube(xOff + endX + dir * k * 0.8, y, zPos, 0.9, 0.7, 1.9, C.toriiDark);
+    }
+    // black cap at tip
+    cube(xOff + endX + dir * 2 * 0.8, y + 0.5, zPos, 1.0, 0.5, 2.0, C.toriiBlack);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Pond                                                               */
+/* ------------------------------------------------------------------ */
+{
+  // Pond in the front-right area (-x? Let's place at x = 12, z = 10)
+  const cx = 13, cz = 9;
+  const pondR = 5.2;
+  // water surface cubes inside irregular ellipse of voxels
+  // first carve: we won't remove terrain since terrain is grass outside; just add water at surface level.
+  // We need a bowl look: push water voxels at y=1 grid level (surface), with darker below.
+  // Note terrain inner area is y=0 flat (grid level 0), top at world y=1. We'll place water at grid y=0 (i.e. surface slightly below grass top?) Actually grass top voxel at gy=0 top is y=1. We'll put water at gy=-1? Let's just place water at gy=0 but half-submerged? Simpler: water at gy=0 world = 1.0; grass top is also 1.0. Water occupies holes. Since we didn't remove grass, add water at slightly lower: world y = 0.45.
+  // We'll directly use cube with small heights to simulate water surface slightly below grass.
+  for (let x = -pondR; x <= pondR; x++) {
+    for (let z = -pondR; z <= pondR; z++) {
+      const nx = Math.round(cx + x), nz = Math.round(cz + z);
+      const d = Math.sqrt(x * x + z * z);
+      if (d > pondR) continue;
+      // slight irregularity at edge
+      if (d > pondR - 0.8 && ((nx * 7 + nz * 3) % 5 === 0)) continue;
+      // water surface
+      const ySurf = 0.55;
+      const isDeep = d < pondR * 0.5;
+      cube(nx, ySurf, nz, UNIT, 0.7, UNIT, isDeep ? C.waterDeep : C.water, { roughness: 0.25, metalness: 0.1, emissive: 0x112244, emissiveIntensity: 0.1 });
+    }
+  }
+  // pond stones: ring of stone voxels around the rim
+  const rim = pondR + 0.6;
+  for (let a = 0; a < 52; a++) {
+    const ang = (a / 52) * Math.PI * 2;
+    const rr = rim + Math.sin(a * 0.9) * 0.4;
+    const px = cx + Math.cos(ang) * rr;
+    const pz = cz + Math.sin(ang) * rr;
+    cube(Math.round(px), 1.0, Math.round(pz), UNIT * 0.9, 0.8, UNIT * 0.9, a % 3 === 0 ? C.stoneDark : C.stone);
+  }
+  // lily pads / small green bits floating on water
+  const lilySpots = [[cx + 1.2, cz - 1.5], [cx - 2.1, cz + 1.1], [cx + 2.4, cz + 1.8], [cx - 0.8, cz + 3.1], [cx + 0.4, cz - 3.2]];
+  for (let i = 0; i < lilySpots.length; i++) {
+    const [lx, lz] = lilySpots[i];
+    cube(lx, 1.32, lz, 0.8, 0.16, 0.8, C.lily);
+    if (i % 2 === 0) cube(lx + 0.5, 1.48, lz, 0.35, 0.35, 0.35, C.sakuraLily);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Cherry blossom trees                                               */
+/* ------------------------------------------------------------------ */
+const blossomTreePositions = [
+  { x: -16, z: 6, s: 1.0 },
+  { x: 12, z: -12, s: 1.15 },
+  { x: -11, z: -13, s: 0.95 },
+  { x: 17, z: 13, s: 0.85 }
+];
+
+function buildCherryTree(cx, cz, scale) {
+  // trunk as twisted stack of voxels
+  const trunkH = Math.round(6 * scale);
+  const r0 = Math.round(1.6 * scale);
+  // base flare
+  for (let y = 0; y < 2; y++) {
+    for (let x = -r0; x <= r0; x++) {
+      for (let z = -r0; z <= r0; z++) {
+        if (Math.abs(x) + Math.abs(z) > r0 + 0.4) continue;
+        if (Math.sqrt(x * x + z * z) < r0) {
+          vcube(cx + x, y + 1, cz + z, y === 0 ? C.trunkDark : C.trunk);
+        }
+      }
+    }
+  }
+  // thinner trunk shaft with slight kinks
+  let tx = cx, tz = cz;
+  for (let y = 2; y < trunkH; y++) {
+    // kink offset occasionally
+    if (y % 3 === 0) tx += Math.round(scale) * (Math.random() < 0.5 ? 1 : -1) * 0;
+    const r = Math.max(1, Math.round(1.2 * scale - y * 0.1));
+    for (let x = -r; x <= r; x++) {
+      for (let z = -r; z <= r; z++) {
+        if (Math.abs(x) + Math.abs(z) > r + 0.5) continue;
+        vcube(tx + x, y + 1, tz + z, y % 2 === 0 ? C.trunk : C.trunkDark);
+      }
+    }
+  }
+
+  // canopy: a big cloud of blossom cubes with pink variation, centered above trunk
+  const canopyCx = tx, canopyCz = tz;
+  const canopyY = trunkH + 2;
+  const R = Math.round(4.6 * scale);
+  for (let y = -Math.round(1.6 * scale); y < Math.round(2.2 * scale); y++) {
+    const ry = canopyY + y;
+    const radAtY = R * Math.sqrt(Math.max(0, 1 - (y / (R * 1.4)) ** 2));
+    const rad = Math.round(radAtY + 0.5 * scale);
+    for (let x = -rad; x <= rad; x++) {
+      for (let z = -rad; z <= rad; z++) {
+        const d = Math.sqrt(x * x + z * z);
+        if (d > rad + 0.6) continue;
+        // skip some inner cells for a fluffy cloud (holes)
+        const n = Math.sin((x + tx) * 1.7 + (z + tz) * 2.3 + y * 1.1) * 0.5 + 0.5;
+        if (n < 0.12) continue;
+        const col = n > 0.72 ? C.blossomPale : (n > 0.42 ? C.blossom : C.blossomDeep);
+        vcube(canopyCx + x, ry + 1, canopyCz + z, col);
+      }
+    }
+  }
+  // a few overhanging branches with blossoms lower
+  for (let b = 0; b < 3; b++) {
+    const ang = (b / 3) * Math.PI * 2 + 0.8;
+    const len = Math.round(3 * scale);
+    for (let k = 1; k <= len; k++) {
+      const bx = Math.round(canopyCx + Math.cos(ang) * k);
+      const bz = Math.round(canopyCz + Math.sin(ang) * k);
+      const by = canopyY - Math.round(k * 0.5 + 0.5);
+      vcube(bx, by + 1, bz, k % 2 === 0 ? C.blossomDeep : C.blossom);
+      if (k % 2 === 0) vcube(bx, by + 2, bz, C.blossom);
+    }
+  }
+}
+
+for (const t of blossomTreePositions) {
+  buildCherryTree(Math.round(t.x), Math.round(t.z), t.s);
+}
+
+/* ------------------------------------------------------------------ */
+/*  A couple of small stone lanterns / rocks                           */
+/* ------------------------------------------------------------------ */
+{
+  // small rocks near pond
+  const rocks = [[10.5, 15.2], [6.8, 12.4], [18.4, 6.5], [-7.5, 14.5]];
+  for (const [rx, rz] of rocks) {
+    const n = 2 + ((Math.round(rx) * 3 + Math.round(rz) * 5) % 2);
+    for (let k = 0; k < n; k++) {
+      vcube(Math.round(rx) + (k % 2), 1 + (k === 1 ? 1 : 0), Math.round(rz), k % 2 === 0 ? C.stoneDark : C.stone);
+    }
+  }
+  // stone lantern
+  const lx = -5.5, lz = 11.0;
+  vcube(Math.round(lx), 1, Math.round(lz), C.stone);
+  vcube(Math.round(lx), 2, Math.round(lz), C.stoneDark);
+  vcube(Math.round(lx), 3, Math.round(lz), C.stone);
+  vcube(Math.round(lx), 4, Math.round(lz), C.gold, { emissive: 0xffaa33, emissiveIntensity: 0.9 });
+  vcube(Math.round(lx), 5, Math.round(lz), C.stoneDark);
+  // roof cap
+  vcube(Math.round(lx) - 1, 6, Math.round(lz), C.stoneDark);
+  vcube(Math.round(lx) + 1, 6, Math.round(lz), C.stoneDark);
+  vcube(Math.round(lx), 6, Math.round(lz) - 1, C.stoneDark);
+  vcube(Math.round(lx), 6, Math.round(lz) + 1, C.stoneDark);
+  vcube(Math.round(lx), 6, Math.round(lz), C.stone);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Flush all bucket cubes into InstancedMeshes                        */
+/* ------------------------------------------------------------------ */
+const cubeCount = flushBuckets(worldGroup);
+console.log('Voxel cubes:', cubeCount);
+
+/* ------------------------------------------------------------------ */
+/*  Falling blossom petals (small cube particles)                      */
+/* ------------------------------------------------------------------ */
+const PETAL_COUNT = 190;
+const petalGeo = new THREE.BoxGeometry(0.34, 0.09, 0.28);
+const petalMatA = new THREE.MeshStandardMaterial({ color: 0xf6c1d6, roughness: 0.8, flatShading: true });
+const petalMatB = new THREE.MeshStandardMaterial({ color: 0xf2a4c2, roughness: 0.8, flatShading: true });
+const petalsA = new THREE.InstancedMesh(petalGeo, petalMatA, PETAL_COUNT);
+const petalsB = new THREE.InstancedMesh(petalGeo, petalMatB, PETAL_COUNT);
+petalsA.castShadow = false;
+petalsB.castShadow = false;
+petalsA.frustumCulled = false;
+petalsB.frustumCulled = false;
+worldGroup.add(petalsA, petalsB);
+
+const petalState = [];
+function resetPetal(p) {
+  // spawn in tree canopy regions or anywhere above the trees
+  const t = blossomTreePositions[Math.floor(Math.random() * blossomTreePositions.length)];
+  const spread = 5;
+  p.pos.set(
+    t.x + (Math.random() - 0.5) * 2 * spread,
+    5 + Math.random() * 12,
+    t.z + (Math.random() - 0.5) * 2 * spread
+  );
+  p.vel.set((Math.random() - 0.5) * 0.6, -(0.45 + Math.random() * 0.5), (Math.random() - 0.5) * 0.6);
+  p.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+  p.rotVel.set((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2);
+  p.life = 0;
+}
+
+for (let i = 0; i < PETAL_COUNT; i++) {
+  const p = {
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    rot: new THREE.Euler(),
+    rotVel: new THREE.Vector3(),
+    life: 0
+  };
+  resetPetal(p);
+  // pre-roll vertical pos so they're distributed
+  p.pos.y = Math.random() * 13 + 4;
+  petalState.push(p);
+}
+
+const dummyPetal = new THREE.Object3D();
+const dummyPetal2 = new THREE.Object3D();
+
+/* ------------------------------------------------------------------ */
+/*  Optional: clouds (voxel-ish flat clouds) — cheap cubes             */
+/* ------------------------------------------------------------------ */
+{
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0, flatShading: true, emissive: 0x9fb6d0, emissiveIntensity: 0.3 });
+  const cloudPositions = [[-18, 26, -6], [10, 30, -14], [22, 24, 12], [-8, 32, 18]];
+  for (const [cx, cy, cz] of cloudPositions) {
+    for (let i = 0; i < 4; i++) {
+      const sx = 3 + (i % 2) * 2.5;
+      const sxz = 4 + (i % 3) * 1.5;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, 1.3, sxz), cloudMat);
+      mesh.position.set(cx + (i - 1.5) * 2.6, cy + (i % 2) * 0.7, cz + (i - 1.5) * 2.2);
+      mesh.castShadow = false;
+      worldGroup.add(mesh);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Animation loop                                                     */
+/* ------------------------------------------------------------------ */
+const clock = new THREE.Clock();
+
+// automatic slow orbit: we rotate the camera's orbital angle over time while OrbitControls stays responsive
+const autoOrbit = {
+  enabled: true,
+  speed: 0.05,           // radians per second
+  userInteracting: false,
+  resumeDelay: 0
+};
+
+let orbitAngle = Math.atan2(camera.position.z, camera.position.x);
+const orbitRadius = Math.hypot(camera.position.x, camera.position.z);
+const orbitHeight = camera.position.y;
+
+controls.addEventListener('start', () => {
+  autoOrbit.userInteracting = true;
+  autoOrbit.resumeDelay = 1.2;
+});
+controls.addEventListener('end', () => {
+  autoOrbit.userInteracting = false;
+  autoOrbit.resumeDelay = 1.2;
+  // sync orbit angle to current camera
+  orbitAngle = Math.atan2(camera.position.z, camera.position.x);
+});
+
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // auto orbit (pause shortly after user interaction)
+  if (autoOrbit.enabled) {
+    if (autoOrbit.userInteracting) {
+      // no auto motion
+    } else if (autoOrbit.resumeDelay > 0) {
+      autoOrbit.resumeDelay -= dt;
+    } else {
+      orbitAngle += autoOrbit.speed * dt;
+      // keep current radius/height from camera
+      const r = Math.hypot(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+      const h = camera.position.y;
+      camera.position.x = controls.target.x + Math.cos(orbitAngle) * r;
+      camera.position.z = controls.target.z + Math.sin(orbitAngle) * r;
+      camera.position.y = h;
+    }
+  }
+
+  // petals update
+  for (let i = 0; i < PETAL_COUNT; i++) {
+    const p = petalState[i];
+    p.life += dt;
+    p.vel.y -= 0.22 * dt;             // gentle gravity
+    p.vel.x += Math.sin(p.life * 1.3 + i) * 0.25 * dt;
+    p.vel.z += Math.cos(p.life * 1.1 + i * 2) * 0.25 * dt;
+    p.pos.x += p.vel.x * dt;
+    p.pos.y += p.vel.y * dt;
+    p.pos.z += p.vel.z * dt;
+    p.rot.x += p.rotVel.x * dt;
+    p.rot.y += p.rotVel.y * dt;
+    p.rot.z += p.rotVel.z * dt;
+
+    // respawn if below ground or out of range
+    if (p.pos.y < 1.0 || p.pos.y > 40 || Math.abs(p.pos.x) > 40 || Math.abs(p.pos.z) > 40) {
+      resetPetal(p);
+      // start above trees
+      p.pos.y = 4 + Math.random() * 12;
+    }
+
+    const d = (i % 2 === 0) ? dummyPetal : dummyPetal2;
+    d.position.copy(p.pos);
+    d.rotation.copy(p.rot);
+    d.scale.setScalar(1);
+    d.updateMatrix();
+    if (i % 2 === 0) petalsA.setMatrixAt(Math.floor(i / 2), d.matrix);
+    else petalsB.setMatrixAt(Math.floor(i / 2), d.matrix);
+  }
+  petalsA.instanceMatrix.needsUpdate = true;
+  petalsB.instanceMatrix.needsUpdate = true;
+
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+/* ------------------------------------------------------------------ */
+/*  Resize                                                             */
+/* ------------------------------------------------------------------ */
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+document.getElementById('hint').textContent = 'Drag to look around · camera orbits slowly';
+</script>
+</body>
+</html>
