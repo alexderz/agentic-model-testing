@@ -1198,6 +1198,8 @@ def infer_family(model_id: str) -> str:
         return "Mistral 5"
     if "zero-cool" in ml:
         return "Zero-Cool Mini"
+    if any(k in ml for k in ("deepseek", "ds41", "dsv41")):
+        return "DeepSeek"
     if "inkling" in ml or "ink2" in ml or "fitq" in ml:
         return "Inkling 2 Mini"
     if any(k in ml for k in ("hy4f", "hy4-flash", "hunyuan")):

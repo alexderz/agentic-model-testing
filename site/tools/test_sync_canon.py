@@ -355,6 +355,22 @@ with tempfile.TemporaryDirectory() as td:
           and [os.path.basename(p) for p in webps7] == ["frame-1500.webp"],
           f"unsafe/non-numeric frame-* names rejected; same-stem png+webp returned (got {pngs7}, {webps7})")
 
+print("family inference")
+check(sc.infer_family("deepseek-v4.1-flash-1214-magnitude-iq2xxs-3090") == "DeepSeek",
+      "deepseek-v4.1-flash-1214 maps to DeepSeek")
+check(sc.infer_family("strata0210-ds41c-iq2xxs-128k") == "DeepSeek",
+      "ds41 slug maps to DeepSeek")
+check(sc.infer_family("dsv41-1214-iq2xxs") == "DeepSeek",
+      "dsv41 slug maps to DeepSeek")
+check(sc.infer_family("deepseek-v4.1-flash-1017-orcarouter-mix128g-3090") == "DeepSeek",
+      "deepseek takes precedence over orcarouter token")
+check(sc.infer_family("nemochonk-nano-95b-gsq-iq3s-strata-3090") == "Mistral 5",
+      "nemochonk maps to Mistral 5")
+check(sc.infer_family("muse-glimmer-1.5-30b-gsq-iq3xxs-strata-524k-3090") == "Muse Glimmer",
+      "muse-glimmer maps to Muse Glimmer")
+check(sc.infer_family("unknown-experimental-model-7b") == "Other",
+      "unrecognized slug falls back to Other")
+
 print()
 if FAILED:
     print(f"{len(FAILED)} of {len(FAILED) + 0} checks FAILED")
