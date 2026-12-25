@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voxel Pagoda Garden</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #dcebf2; }
+    canvas { display: block; }
+  </style>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js"}}
+  </script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+// A tiny deterministic random source keeps the garden identical on every load.
+let seed = 0x51a7c3;
+function random() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dcebf2');
+scene.fog = new THREE.Fog('#dcebf2', 42, 82);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 160);
+const cameraTarget = new THREE.Vector3(0, 5.5, 0);
+
+const hemi = new THREE.HemisphereLight('#e7f4ff', '#77806b', 1.45);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight('#fff0d2', 2.35);
+sun.position.set(14, 25, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -22;
+sun.shadow.camera.right = 22;
+sun.shadow.camera.top = 24;
+sun.shadow.camera.bottom = -22;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 70;
+sun.shadow.bias = -0.00035;
+sun.shadow.normalBias = 0.025;
+scene.add(sun);
+const fill = new THREE.DirectionalLight('#b9d8ff', 0.45);
+fill.position.set(-15, 10, -12);
+scene.add(fill);
+
+// Every visible object is a scaled cube. Static cubes are batched by one instanced draw.
+const cubes = [];
+const cubeGeometry = new THREE.BoxGeometry(1, 1, 1);
+const cubeMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0.04 });
+function cube(x, y, z, sx, sy, sz, color) {
+  cubes.push({ x, y, z, sx, sy, sz, color: new THREE.Color(color) });
+}
+function tinted(color, amount = 0.055) {
+  const c = new THREE.Color(color);
+  c.multiplyScalar(1 + (random() - 0.5) * amount * 2);
+  return c;
+}
+
+// The square voxel island, with a soil edge and individually tinted grass tiles.
+cube(0, -0.62, 0, 28, 1.24, 28, '#806b50');
+cube(0, 0.08, 0, 28, 0.32, 28, '#6f9954');
+const grass = ['#79a85b', '#83b363', '#72a158', '#8abb69', '#6e9b52'];
+for (let ix = -14; ix < 14; ix++) {
+  for (let iz = -14; iz < 14; iz++) {
+    cube(ix + 0.5, 0.29, iz + 0.5, 0.97, 0.14, 0.97, tinted(grass[Math.floor(random() * grass.length)], 0.08));
+  }
+}
+// A few exposed earth blocks make the island read as a crafted voxel diorama.
+for (let i = -14; i < 14; i++) {
+  cube(i + 0.5, -0.48, 14.02, 0.96, 0.55, 0.12, tinted('#70583f', 0.12));
+  cube(i + 0.5, -0.48, -14.02, 0.96, 0.55, 0.12, tinted('#70583f', 0.12));
+  cube(14.02, -0.48, i + 0.5, 0.12, 0.55, 0.96, tinted('#70583f', 0.12));
+  cube(-14.02, -0.48, i + 0.5, 0.12, 0.55, 0.96, tinted('#70583f', 0.12));
+}
+
+// Stone platform and its broad, shallow steps.
+cube(0, 0.77, 0, 12, 0.9, 12, '#858b8c');
+const stone = ['#9aa1a0', '#a7acab', '#8f9798', '#b0b3af', '#969e9e'];
+for (let ix = -6; ix < 6; ix++) {
+  for (let iz = -6; iz < 6; iz++) {
+    cube(ix + 0.5, 1.27, iz + 0.5, 0.97, 0.16, 0.97, tinted(stone[Math.floor(random() * stone.length)], 0.07));
+  }
+}
+for (let i = -2; i <= 2; i++) {
+  cube(i * 0.92, 0.48, 6.55, 0.88, 0.32, 1.0, '#a2a7a4');
+  cube(i * 0.92, 0.78, 6.15, 0.88, 0.32, 0.85, '#b0b3af');
+  cube(i * 0.92, 1.08, 5.75, 0.88, 0.32, 0.7, '#a2a7a4');
+}
+// Corner stones around the platform.
+for (const x of [-6.05, 6.05]) {
+  for (const z of [-6.05, 6.05]) cube(x, 0.9, z, 0.65, 1.1, 0.65, '#777f80');
+}
+
+// Five diminishing stories. Each roof has stepped layers and lifted corner eaves.
+const bodyWidths = [6, 5, 4, 4, 3];
+const roofWidths = [10, 9, 8, 7, 6];
+const roofColors = ['#29394d', '#303e54', '#26374a', '#354158', '#2d3b50'];
+for (let story = 0; story < 5; story++) {
+  const base = 1.36 + story * 3.0;
+  const b = bodyWidths[story];
+  const w = roofWidths[story];
+  const bodyColor = story % 2 ? '#a84438' : '#b34b3c';
+  cube(0, base + 0.09, 0, b + 1.0, 0.18, b + 1.0, '#713333');
+  cube(0, base + 0.96, 0, b, 1.72, b, bodyColor);
+  // Corner pillars and horizontal beams give each story a wooden structure.
+  for (const x of [-b / 2 + 0.14, b / 2 - 0.14]) {
+    for (const z of [-b / 2 + 0.14, b / 2 - 0.14]) {
+      cube(x, base + 0.96, z, 0.28, 1.78, 0.28, '#743029');
+    }
+  }
+  cube(0, base + 1.72, 0, b + 0.18, 0.22, b + 0.18, '#713029');
+  // Recessed doors and small gold-lined windows on all four faces.
+  for (const side of [-1, 1]) {
+    cube(0, base + 0.91, side * (b / 2 + 0.035), Math.max(0.72, b - 1.3), 1.12, 0.07, '#823329');
+    cube(0, base + 0.88, side * (b / 2 + 0.085), 0.68, 1.02, 0.06, '#3b2930');
+    for (const x of [-b / 2 + 0.72, b / 2 - 0.72]) {
+      cube(x, base + 1.12, side * (b / 2 + 0.09), 0.36, 0.36, 0.07, '#e6b65c');
+      cube(x, base + 1.12, side * (b / 2 + 0.13), 0.18, 0.18, 0.05, '#fff0b0');
+    }
+    cube(side * (b / 2 + 0.035), base + 0.91, 0, 0.07, 1.12, Math.max(0.72, b - 1.3), '#823329');
+    cube(side * (b / 2 + 0.085), base + 0.88, 0, 0.06, 1.02, 0.68, '#3b2930');
+    for (const z of [-b / 2 + 0.72, b / 2 - 0.72]) {
+      cube(side * (b / 2 + 0.09), base + 1.12, z, 0.07, 0.36, 0.36, '#e6b65c');
+    }
+  }
+
+  const roofY = base + 2.08;
+  // The outer eave is a full square of individual dark tiles.
+  for (let ix = 0; ix < w; ix++) {
+    for (let iz = 0; iz < w; iz++) {
+      const x = ix - (w - 1) / 2;
+      const z = iz - (w - 1) / 2;
+      cube(x, roofY, z, 1.0, 0.24, 1.0, tinted(roofColors[story], 0.09));
+    }
+  }
+  // Stepped inner layers make the roof slope upward toward the next story.
+  for (let layer = 1; layer <= 2; layer++) {
+    const inner = w - layer * 2;
+    if (inner < 1) continue;
+    for (let ix = 0; ix < inner; ix++) {
+      for (let iz = 0; iz < inner; iz++) {
+        cube(ix - (inner - 1) / 2, roofY + layer * 0.22, iz - (inner - 1) / 2,
+          1.0, 0.22, 1.0, tinted(layer === 2 ? '#3c4a5d' : roofColors[story], 0.06));
+      }
+    }
+  }
+  // Raised corner blocks are the characteristic upturned pagoda eaves.
+  for (const x of [-(w - 1) / 2, (w - 1) / 2]) {
+    for (const z of [-(w - 1) / 2, (w - 1) / 2]) {
+      cube(x, roofY + 0.29, z, 1.0, 0.22, 1.0, '#46556a');
+      cube(x, roofY + 0.43, z, 0.55, 0.12, 0.55, '#69788a');
+    }
+  }
+  // Light eave trim along the outside edges.
+  for (let i = 0; i < w; i++) {
+    const p = i - (w - 1) / 2;
+    cube(p, roofY - 0.14, -(w - 1) / 2, 0.96, 0.10, 0.16, '#59697a');
+    cube(p, roofY - 0.14, (w - 1) / 2, 0.96, 0.10, 0.16, '#59697a');
+    cube(-(w - 1) / 2, roofY - 0.14, p, 0.16, 0.10, 0.96, '#59697a');
+    cube((w - 1) / 2, roofY - 0.14, p, 0.16, 0.10, 0.96, '#59697a');
+  }
+}
+
+// Golden square rings and a slim mast form the spire above the fifth roof.
+const spireBase = 1.36 + 4 * 3.0 + 2.85;
+cube(0, spireBase + 1.8, 0, 0.34, 3.8, 0.34, '#b88535');
+for (let i = 0; i < 5; i++) {
+  const width = 1.8 - i * 0.27;
+  cube(0, spireBase + 0.35 + i * 0.58, 0, width, 0.16, width, i % 2 ? '#f0c66c' : '#d9a34e');
+  if (i < 3) {
+    for (const x of [-width / 2 + 0.12, width / 2 - 0.12]) {
+      for (const z of [-width / 2 + 0.12, width / 2 - 0.12]) {
+        cube(x, spireBase + 0.35 + i * 0.58, z, 0.18, 0.28, 0.18, '#fff0a6');
+      }
+    }
+  }
+}
+cube(0, spireBase + 3.95, 0, 0.55, 0.55, 0.55, '#f5cf72');
+cube(0, spireBase + 4.42, 0, 0.28, 0.42, 0.28, '#fff0a6');
+
+// A red torii gate, with lifted ends on its two horizontal beams.
+const gateX = 5.5;
+const gateZ = 9.0;
+for (const x of [gateX - 2.0, gateX + 2.0]) {
+  cube(x, 0.62, gateZ, 0.85, 0.6, 0.85, '#777d7c');
+  cube(x, 2.95, gateZ, 0.62, 5.15, 0.62, '#c94438');
+  cube(x, 5.55, gateZ, 0.78, 0.25, 0.78, '#7e2d29');
+}
+cube(gateX, 4.72, gateZ, 5.2, 0.42, 0.65, '#c94438');
+cube(gateX, 5.55, gateZ, 6.4, 0.42, 0.72, '#d94e3f');
+for (const x of [gateX - 3.2, gateX + 3.2]) {
+  cube(x, 5.82, gateZ, 0.85, 0.28, 0.78, '#e05a45');
+  cube(x, 5.99, gateZ, 0.42, 0.18, 0.65, '#f06a4d');
+}
+cube(gateX, 5.12, gateZ, 0.48, 0.72, 0.5, '#a93730');
+cube(gateX, 5.55, gateZ - 0.38, 5.9, 0.10, 0.08, '#f07a55');
+
+// An irregular little pond with a stone rim, blue tiles, and lotus blossoms.
+const pondCells = [];
+for (let ix = 0; ix < 7; ix++) {
+  for (let iz = 0; iz < 5; iz++) {
+    const x = -10 + ix;
+    const z = 3 + iz;
+    const inside = !((ix === 0 || ix === 6) && (iz === 0 || iz === 4));
+    if (inside) pondCells.push({ x, z, ix, iz });
+  }
+}
+for (const p of pondCells) {
+  cube(p.x, 0.39, p.z, 0.98, 0.16, 0.98, tinted(random() > 0.5 ? '#4b9fb5' : '#579fbb', 0.09));
+  if ((p.ix + p.iz) % 4 === 0) cube(p.x - 0.18, 0.49, p.z + 0.12, 0.32, 0.05, 0.32, '#a0d6d4');
+}
+for (let ix = -1; ix <= 7; ix++) {
+  for (let iz = -1; iz <= 5; iz++) {
+    const nearPond = pondCells.some(p => p.ix === ix && p.iz === iz);
+    const adjacent = pondCells.some(p => Math.abs(p.ix - ix) + Math.abs(p.iz - iz) === 1);
+    if (!nearPond && adjacent) cube(-10 + ix, 0.43, 3 + iz, 0.96, 0.28, 0.96, tinted('#a4aaa5', 0.1));
+  }
+}
+for (const p of [{x:-8,z:5},{x:-6,z:6},{x:-9,z:7}]) {
+  cube(p.x, 0.56, p.z, 0.42, 0.16, 0.42, '#4f8b52');
+  cube(p.x, 0.72, p.z, 0.25, 0.25, 0.25, '#f6a6bd');
+  cube(p.x + 0.22, 0.62, p.z, 0.18, 0.18, 0.18, '#ffd0d8');
+}
+
+// Voxel cherry trees: branching trunks and loose, colorful cube canopies.
+const treeSites = [
+  { x: -9, z: -5, h: 6.2, r: 2.5 },
+  { x: 8.5, z: -5.5, h: 5.6, r: 2.2 },
+  { x: -10.5, z: 10.5, h: 5.2, r: 2.0 },
+  { x: 10.5, z: 3.0, h: 5.0, r: 1.9 }
+];
+const blossom = ['#f4a1b7', '#ffc0ce', '#ed8fa9', '#ffd5dc', '#e87f9e', '#fff0f1'];
+for (const tree of treeSites) {
+  const { x, z, h, r } = tree;
+  for (let level = 0; level < 6; level++) {
+    const y = 0.65 + level * 0.72;
+    cube(x + Math.sin(level * 1.7) * 0.12, y, z + Math.cos(level * 1.3) * 0.1,
+      0.66 - level * 0.035, 0.76, 0.66 - level * 0.035, level % 2 ? '#76503a' : '#8a5b3d');
+  }
+  // Branches are made from short rectangular cubes rather than cylinders.
+  cube(x + 0.85, 3.55, z, 1.8, 0.42, 0.42, '#76503a');
+  cube(x - 0.8, 3.9, z + 0.25, 1.7, 0.4, 0.4, '#76503a');
+  cube(x, 4.15, z + 0.8, 0.4, 0.4, 1.7, '#76503a');
+  cube(x + 0.25, 4.5, z - 0.75, 0.4, 0.4, 1.5, '#76503a');
+  const canopyY = 4.9 + h * 0.18;
+  const clusters = [
+    [0, 0, 0], [1.25, 0.1, 0.15], [-1.2, 0.15, -0.1],
+    [0.15, 0.2, 1.15], [-0.1, 0.1, -1.2], [0.2, 0.85, 0.15]
+  ];
+  for (const [ox, oy, oz] of clusters) {
+    const cx = x + ox;
+    const cz = z + oz;
+    const cy = canopyY + oy;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          if (dx * dx + dy * dy + dz * dz > 4 || random() < 0.12) continue;
+          const size = 0.72 + random() * 0.22;
+          cube(cx + dx * 0.72, cy + dy * 0.72, cz + dz * 0.72,
+            size, size, size, tinted(blossom[Math.floor(random() * blossom.length)], 0.07));
+        }
+      }
+    }
+  }
+  // A few fallen petals under each tree.
+  for (let i = 0; i < 7; i++) {
+    const a = random() * Math.PI * 2;
+    const d = 1.0 + random() * r;
+    cube(x + Math.cos(a) * d, 0.39, z + Math.sin(a) * d, 0.18, 0.06, 0.18, blossom[i % blossom.length]);
+  }
+}
+
+// Small blocky clouds, kept separate so they never cast shadows onto the garden.
+const cloudCubes = [];
+function cloud(x, y, z, pieces) {
+  for (const [dx, dy, dz, sx, sy, sz] of pieces) cloudCubes.push({ x: x + dx, y: y + dy, z: z + dz, sx, sy, sz });
+}
+cloud(-13, 14, -12, [[0,0,0,3,0.8,1.2],[1.8,0.3,0,2,1.1,1.2],[-1.7,-0.2,0,1.5,0.7,1.1],[0.4,0.8,0,1.4,0.8,1.1]]);
+cloud(13, 16, -10, [[0,0,0,2.5,0.8,1.1],[1.5,0.25,0,1.8,1.0,1.1],[-1.4,-0.15,0,1.4,0.7,1.0]]);
+cloud(1, 17, -16, [[0,0,0,2.2,0.7,1.0],[1.3,0.25,0,1.6,0.9,1.0]]);
+
+function makeInstances(list, material, shadows = true) {
+  const mesh = new THREE.InstancedMesh(cubeGeometry, material, list.length);
+  const dummy = new THREE.Object3D();
+  list.forEach((c, i) => {
+    dummy.position.set(c.x, c.y, c.z);
+    dummy.scale.set(c.sx, c.sy, c.sz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    if (c.color) mesh.setColorAt(i, c.color);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = shadows;
+  mesh.receiveShadow = shadows;
+  scene.add(mesh);
+  return mesh;
+}
+makeInstances(cubes, cubeMaterial, true);
+const cloudMaterial = new THREE.MeshStandardMaterial({ color: '#f5f7f2', roughness: 1 });
+makeInstances(cloudCubes.map(c => ({ ...c, color: new THREE.Color('#f5f7f2') })), cloudMaterial, false);
+
+// Drifting petals are the only animated geometry; they remain tiny cubes.
+const petalCount = 46;
+const petalMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72 });
+const petals = new THREE.InstancedMesh(cubeGeometry, petalMaterial, petalCount);
+petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+petals.castShadow = false;
+petals.receiveShadow = false;
+petals.frustumCulled = false;
+const petalData = [];
+for (let i = 0; i < petalCount; i++) {
+  const site = treeSites[i % treeSites.length];
+  petalData.push({
+    x: site.x + (random() - 0.5) * site.r * 2.2,
+    z: site.z + (random() - 0.5) * site.r * 2.2,
+    phase: random() * Math.PI * 2,
+    speed: 0.32 + random() * 0.32,
+    sway: 0.25 + random() * 0.65,
+    size: 0.16 + random() * 0.13,
+    offset: random() * 6
+  });
+  petals.setColorAt(i, new THREE.Color(blossom[i % blossom.length]));
+}
+if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+scene.add(petals);
+const petalDummy = new THREE.Object3D();
+
+function animate() {
+  const t = performance.now() * 0.001;
+  const angle = 0.72 + t * 0.045;
+  const radius = 48;
+  camera.position.set(
+    cameraTarget.x + Math.sin(angle) * radius,
+    20.0,
+    cameraTarget.z + Math.cos(angle) * radius
+  );
+  camera.lookAt(cameraTarget);
+
+  for (let i = 0; i < petalCount; i++) {
+    const p = petalData[i];
+    const y = 0.45 + ((p.offset - t * p.speed) % 6 + 6) % 6;
+    petalDummy.position.set(
+      p.x + Math.sin(t * 1.15 + p.phase) * p.sway,
+      y,
+      p.z + Math.cos(t * 0.83 + p.phase) * p.sway * 0.55
+    );
+    petalDummy.rotation.set(t * 0.7 + p.phase, t * 0.9 + p.phase, t * 0.45);
+    petalDummy.scale.set(p.size, p.size * 0.42, p.size * 0.8);
+    petalDummy.updateMatrix();
+    petals.setMatrixAt(i, petalDummy.matrix);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+function resize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener('resize', resize);
+animate();
+</script>
+</body>
+</html>
