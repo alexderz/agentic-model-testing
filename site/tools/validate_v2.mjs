@@ -301,6 +301,11 @@ const TOK_T12 = dc(116, 101, 115, 116) + '[\\s_-]*12\\b';
 const TOK_AMT = dc(97, 109, 116) + '[-_](?:extraction|private)\\b';
 const TOK_TAX = '\\b' + dc(116, 97, 120) + '[\\s_-]*(?:return|form|1040|w2|w-2|schedule[\\s_-]*[a-e]|extract)\\b';
 
+const TOK_HERMES_LC = dc(104, 101, 114, 109, 101, 115);
+const TOK_MESH_LC = dc(109, 101, 115, 104);
+const TOK_STOCK_LC = dc(115, 116, 111, 99, 107);
+const TOK_ORACLE_LC = dc(111, 114, 97, 99, 108, 101);
+
 const PRIVACY_RULES = [
   ['surname', new RegExp(TOK_SURNAME, 'i')],
   ['user-dot', new RegExp(TOK_USER_DOT.replace(/\./g, '\\.'), 'i')],
@@ -323,8 +328,33 @@ const PRIVACY_RULES = [
   ['forbidden-dir', new RegExp(TOK_AMT, 'i')],
   ['forbidden-kw', new RegExp(TOK_TAX, 'i')],
   ['private-key', /BEGIN [A-Z ]*PRIVATE KEY/],
-  ['secret-assign', /(?:api[_-]?key|secret|bearer)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{20,}/i],
+  ['secret-assign', /(?:api[_-]?key|secret|bearer|password|token)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}/i],
+  ['key-shape', /(?:^|[^A-Za-z0-9])(?:sk|ghp|gho|xai|hf|gsk)-[A-Za-z0-9_\-]{16,}/],
+  ['net-domain', new RegExp(`\\b(?:${TOK_HOST_S}|${TOK_HOST_T}|${TOK_HOST_P}|${TOK_HERMES_LC})(?:\\.[a-z0-9-]+)*\\.${TOK_MESH_LC}\\b`, 'i')],
+  ['srv-path-any', /(?<![\w])\/srv(?:\/|\b)/],
+  ['var-path', /(?<![\w])\/var\//],
+  ['desk-codename', new RegExp(`\\b${TOK_STOCK_LC}[\\s_-]+${TOK_ORACLE_LC}\\b`, 'i')],
+  ['session-id', /\b\d{8}_\d{6}_[0-9a-f]{6,}\b|\blocal-[0-9a-f]{16,}\b/],
 ];
+
+// Stricter rules for the Tundra teaching-canvas tree: these canvases explain GPU
+// kernels, never astronomy, so there is no astro exemption and any private
+// network hostname is rejected. Kept in sync with build_tundra_canvases.py.
+const TUNDRA_STRICT_RULES = [
+  ['tundra-house-host', new RegExp(`\\b(?:${TOK_HOST_S}|${TOK_HOST_T}|${TOK_HOST_P})\\b`, 'i')],
+  ['tundra-net-name', new RegExp('\\b[a-z0-9-]+\\.' + TOK_MESH_LC + '\\b', 'i')],
+];
+function scanTundraText(text) {
+  const hits = [];
+  for (const [name, rx] of TUNDRA_STRICT_RULES) {
+    const g = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : rx.flags + 'g');
+    for (const m of text.matchAll(g)) {
+      hits.push(`${name}:${m[0]}`);
+      break;
+    }
+  }
+  return hits;
+}
 
 // Astronomical context words. Keep this list identical to _ASTRO_WORDS in sync_canon.py:
 // when the two guards disagree, a legitimate orrery note passes the generator and then
@@ -704,26 +734,56 @@ const astroProse = `A moon of the ringed planet, like ${TOK_HOST_T} or ${TOK_HOS
 check(scanPrivacyText(astroProse).length === 0, 'astronomy prose naming a moon, a ring and a planet passes the host-name guard');
 check(scanPrivacyText(`${TOK_HOST_T} ran the batch at 300 W`).length > 0, 'a real host mention in the same note still fails the host-name guard');
 
+// Privacy-gate self-tests: every forbidden class must trip the scanner before a real
+// file can rely on it. Tokens are assembled at runtime so this file stays hygiene-clean.
+check(scanPrivacyText(`${TOK_HOST_T} ran the batch at 300 W`).length > 0, 'general scan catches a bare house hostname mention');
+check(scanPrivacyText(`${TOK_HOST_S}.${TOK_MESH_LC} is up`).length > 0, 'general scan catches a private network domain');
+check(scanPrivacyText('log at /' + ['var', 'tmp', 'job'].join('/')).length > 0, 'general scan catches a /var path');
+check(scanPrivacyText('log at /' + ['srv', 'data', 'job'].join('/')).length > 0, 'general scan catches a /srv path');
+check(scanPrivacyText(`the ${TOK_STOCK_LC} ${TOK_ORACLE_LC} desk`).length > 0, 'general scan catches the private desk codename');
+check(scanPrivacyText('session 20260101_120000_abcdef12').length > 0, 'general scan catches a session id');
+check(scanPrivacyText('local-' + 'a'.repeat(64)).length > 0, 'general scan catches a local- session id');
+check(scanPrivacyText('key sk-' + 'A'.repeat(20)).length > 0, 'general scan catches a credential-shaped key');
+check(scanPrivacyText('api_key = ' + 'abcdefghijklmnop1234').length > 0, 'general scan catches a secret assignment');
+check(scanTundraText(`${TOK_HOST_S} GPU batch`).length > 0, 'tundra strict scan catches a bare house hostname');
+check(scanTundraText(`built on ${TOK_HOST_S}.${TOK_MESH_LC}`).length > 0, 'tundra strict scan catches a private network name');
+check(scanTundraText('plain Tundra kernel prose with a gear and a planet').length === 0, 'tundra strict scan lets clean canvas prose through');
+
+const tundraFiles = siteFiles.filter((p) => {
+  const rel = relative(SITE_DIR, p).split(sep).join('/');
+  return rel.startsWith('live/tundra/') || rel.startsWith('frames/tundra/');
+});
+const tundraTextFiles = tundraFiles.filter((p) => TEXT_EXTS.has(extname(p).toLowerCase()));
+check(tundraTextFiles.length > 0 && tundraFiles.length > tundraTextFiles.length,
+  `tundra canvas files are in scan scope (${tundraTextFiles.length} text files, ${tundraFiles.length - tundraTextFiles.length} binary shots)`);
+
 const privacyHits = [];
 for (const fp of scanTargets) {
   const txt = readFileSync(fp, 'utf8');
   const hits = scanPrivacyText(txt, fp.endsWith('orrery.svg'));
+  const relToSite = relative(SITE_DIR, fp).split(sep).join('/');
+  if (relToSite.startsWith('live/tundra/') || relToSite.startsWith('frames/tundra/')) {
+    hits.push(...scanTundraText(txt));
+  }
   if (hits.length) {
     privacyHits.push(`${relative(REPO_ROOT, fp)} -> ${hits.slice(0, 3).join(', ')}`);
   }
 }
-// Binary frame payloads cannot be read as text, but their path is published in the repo
-// and served to every visitor, so apply the same rules to the frame path strings.
-for (const fp of frameFiles) {
+// Binary payloads cannot be read as text, but their path is published in the repo and
+// served to every visitor, so apply the same rules to every published path string.
+for (const fp of siteFiles) {
   const relPath = relative(SITE_DIR, fp).split(sep).join('/');
   const hits = scanPrivacyText(relPath);
+  if (relPath.startsWith('live/tundra/') || relPath.startsWith('frames/tundra/')) {
+    hits.push(...scanTundraText(relPath));
+  }
   if (hits.length) {
     privacyHits.push(`${relative(REPO_ROOT, fp)} (path) -> ${hits.slice(0, 3).join(', ')}`);
   }
 }
 check(
   privacyHits.length === 0,
-  `privacy scan clean across ${scanTargets.length} published text files + ${frameFiles.length} frame paths (${privacyHits.length} hits${privacyHits.length ? ': ' + privacyHits.slice(0, 5).join(' | ') : ''})`
+  `privacy scan clean across ${scanTargets.length} published text files + ${siteFiles.length} published paths (${privacyHits.length} hits${privacyHits.length ? ': ' + privacyHits.slice(0, 5).join(' | ') : ''})`
 );
 
 console.log(failures ? `\n${failures} of ${checks} checks FAILED` : `\nALL ${checks} checks PASSED`);

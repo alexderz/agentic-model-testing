@@ -4,7 +4,7 @@ import {
   buildFamilyColors, OTHER_COLOR, isFrameUrl, isLiveUrl, isLabyrinthUrl, isRepoUrl, shortLabel,
 } from './dom.js';
 
-export const PRIMARY_VIEWS = ['overview', 'frontier', 'showcases', 'models', 'suites', 'speed'];
+export const PRIMARY_VIEWS = ['overview', 'frontier', 'showcases', 'canvases', 'models', 'suites', 'speed'];
 
 export const LEGACY_REDIRECTS = {
   pareto: { view: 'frontier', anchor: null },

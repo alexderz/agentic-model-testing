@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Tundra on Ampere — How a 35B MoE Fits a 24 GB RTX 3090</title>
+<style>
+:root{--bg:#0b1220;--panel:#111c31;--panel2:#16233c;--ink:#eaf0ff;--mut:#9fb0d0;--line:#26395e;--cyan:#22d3ee;--teal:#2dd4bf;--amber:#fbbf24;--red:#fb7185;--green:#4ade80;--violet:#a78bfa;--blue:#60a5fa}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:radial-gradient(900px 500px at 85% -10%,#17345e 0%,transparent 60%),radial-gradient(700px 400px at -10% 20%,#123b3a 0%,transparent 55%),var(--bg);color:var(--ink);overflow-x:hidden}
+a{color:var(--cyan)}header{padding:28px 20px 10px;max-width:1180px;margin:auto}h1{font-size:clamp(28px,5vw,52px);line-height:1.05;margin:8px 0}.lead{font-size:clamp(16px,2.2vw,20px);color:var(--mut);max-width:900px;line-height:1.55}.kicker{letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);font-weight:700;font-size:12px}
+nav{position:sticky;top:0;z-index:5;background:rgba(11,18,32,.94);backdrop-filter:blur(8px);border-block:1px solid var(--line)}nav ul{display:flex;gap:6px;overflow-x:auto;list-style:none;margin:0 auto;padding:10px 16px;max-width:1180px}nav a{white-space:nowrap;color:var(--mut);text-decoration:none;padding:7px 11px;border-radius:999px;border:1px solid transparent}nav a:hover,nav a.active{color:#fff;border-color:var(--cyan);background:#16324d}
+main{max-width:1180px;margin:auto;padding:18px 16px 60px}section{scroll-margin-top:70px;margin:26px 0}h2{font-size:clamp(24px,3.5vw,36px);margin:0 0 8px}h3{margin:0 0 8px}.sub{color:var(--mut);line-height:1.6;max-width:920px}
+.grid{display:grid;gap:14px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}@media(max-width:860px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:18px;min-width:0}
+.stat{font-size:32px;font-weight:800;line-height:1.1}.label{color:var(--mut);font-size:13px;line-height:1.5}.good{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}.cyan{color:var(--cyan)}.violet{color:var(--violet)}
+button,select,input[type=range]{accent-color:var(--cyan)}button{cursor:pointer;border:1px solid var(--line);background:#1b2f52;color:var(--ink);padding:9px 13px;border-radius:999px;font-weight:700}button.active,button[aria-pressed=true]{background:var(--cyan);color:#082f3a;border-color:var(--cyan)}select{background:#1b2f52;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 6px}input[type=range]{width:100%}output{font-weight:800;color:var(--cyan)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;overflow-wrap:anywhere}th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--cyan)}tr.win td{background:rgba(45,212,191,.09)}
+.bar{height:14px;background:#0a1526;border-radius:999px;overflow:hidden;border:1px solid var(--line)}.bar i{display:block;height:100%;background:var(--cyan);transition:width .5s}
+.pill{display:inline-block;padding:4px 9px;border-radius:999px;border:1px solid var(--line);font-size:12px;margin:2px 3px 2px 0}.flow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.node{background:#0d1a30;border:1px solid var(--line);border-radius:12px;padding:12px;flex:1 1 140px;min-width:130px}.node b{display:block}.node span{color:var(--mut);font-size:13px}.arrow{font-size:22px;color:var(--cyan)}
+.callout{border-left:4px solid var(--cyan);background:#0f223c;padding:14px 16px;border-radius:0 12px 12px 0;line-height:1.6}.callout.warn{border-color:var(--amber);background:#2d2310}.callout.bad{border-color:var(--red);background:#31151e}
+.meter{display:flex;align-items:flex-end;gap:10px;height:190px;padding-top:10px}.col{flex:1;text-align:center;min-width:0}.col .fill{margin:auto;width:78%;border-radius:8px 8px 0 0;background:var(--blue);min-height:4px}.col span{font-size:12px;color:var(--mut);display:block;margin-top:8px}.col b{font-size:14px}
+footer{color:var(--mut);font-size:13px;line-height:1.6;max-width:1180px;margin:auto;padding:0 16px 40px}
+.check{font-size:13px;color:var(--mut)}kbd{background:#0a1526;border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+@media(max-width:520px){.card{padding:14px}header{padding:22px 14px 8px}main{padding-inline:12px}.stat{font-size:26px}}
+</style></head><body>
+<header>
+<div class="kicker">Teaching canvas · Tundra v0.3.0 · RTX 3090 · sm_86</div>
+<h1>How Tundra optimizes Ampere GPUs</h1>
+<p class="lead">A 35-billion-parameter MoE — 10,240 routed experts, ~3B active per token, 262,144-token context, speculative decoding and vision — running on <b>one 24 GB RTX 3090 at &gt;220 tok/s</b>. Not one trick. Four interlocking physical constraints, solved as a vertical stack.</p>
+<div class="flow" aria-label="Four constraints">
+<div class="node"><b>1 · Registers &amp; Tensor Cores</b><span>65,536 registers / SM. ≤64/thread or spill.</span></div>
+<div class="node"><b>2 · 24 GB packing</b><span>24,122 MB usable after driver + CUDA.</span></div>
+<div class="node"><b>3 · Fidelity / bit</b><span>Codebook quality beats raw bit-width.</span></div>
+<div class="node"><b>4 · Bandwidth → compute</b><span>Batch 1 is memory-bound; batch 16 fills the cores.</span></div>
+</div>
+<p class="check">Every number below is taken from the source material. Interactive controls recompute from those published figures — they do not invent benchmarks. Use the nav to jump, or scroll the story top to bottom.</p>
+</header>
+<nav aria-label="Sections"><ul>
+<li><a href="#mismatch">1 Silicon mismatch</a></li><li><a href="#frost">2 FROST anatomy</a></li><li><a href="#fidelity">3 Fidelity</a></li><li><a href="#vram">4 VRAM equation</a></li><li><a href="#spec">5 Speculation</a></li><li><a href="#crossover">6 Crossover</a></li><li><a href="#host">7 Host discipline</a></li><li><a href="#summary">Summary</a></li>
+</ul></nav>
+<main>
+<section id="mismatch"><h2>1. The silicon mismatch</h2><p class="sub">The RTX 3090 is not a generic GPU to this kernel: <b>82 SMs</b>, ~<b>936 GB/s</b> GDDR6X, native <b>INT8 Tensor Core K32</b> integer math, and a fixed <b>65,536-register file per SM</b> shared by all active warps.</p>
+<div class="grid g2"><div class="card"><h3>Try it: registers per thread</h3><label for="reg">Registers / thread: <output id="regOut">64</output></label><input id="reg" type="range" min="16" max="128" step="8" value="64">
+<p id="regMsg" class="sub"></p><div class="bar"><i id="regBar" style="width:50%"></i></div><p class="check">65,536 ÷ registers-per-thread bounds how many threads can be resident. Past 64, occupancy falls or registers spill to slow local memory.</p></div>
+<div class="card"><h3>Traditional GGUF detour</h3><div class="flow"><div class="node"><b>GDDR6X</b><span>packed 3–4 bit weights</span></div><span class="arrow">→</span><div class="node"><b>Unpack + dequantize</b><span>every weight → FP16 in registers</span></div><span class="arrow">→</span><div class="node"><b>FP16 matmul</b><span>INT8 Tensor Cores idle</span></div></div>
+<ul class="sub"><li>Extra registers + arithmetic in every inner-loop tile.</li><li>Larger intermediates before matmul, less reuse across prompt rows.</li><li>Native INT8 pipeline unused for bulk weights.</li></ul></div></div>
+<div class="callout"><b>FROST</b> removes the detour: block layout, codebook indexing and tiling are co-designed for Ampere shared memory and K32 INT8 instructions. Decoded codebooks live in fast shared memory, kernels stay <b>≤64 registers/thread, zero spills</b>, and a 16-row prefill tile reuses the same decoded weight tile twice.</div>
+</section>
+
+<section id="frost"><h2>2. FROST: bit-packed codebooks for INT8 Tensor Cores</h2><p class="sub">Shared dense layers (attention, norms, embeddings, output head — every token) stay at high-precision <b>Q8_0</b>. The routed experts dominate bytes but only a tiny subset fires per token, so they get aggressive packing matched to hardware lanes. Every routed-expert block encodes <b>128 weights = 16 groups × 8</b>, with one 2-byte FP16 scale — whose <b>sign bit selects codebook bank 0 or 1</b>.</p>
+<div class="grid g2"><div class="card"><h3>Block anatomy — pick a format</h3>
+<div><button id="btn3" class="active" aria-pressed="true">FROST3 · type 160</button> <button id="btn35" aria-pressed="false">FROST3.5 · mixed</button> <button id="btn4" aria-pressed="false">FROST4 · type 161</button></div>
+<p id="frostTitle" class="stat cyan">60 bytes / 128 weights</p><p id="frostBp" class="label"></p><div id="frostBars"></div><p id="frostNote" class="sub"></p></div>
+<div class="card"><h3>Why 3.5 is asymmetric</h3><p class="sub"><b>gate / up → FROST3</b> (3.75 bpw) and <b>down → FROST4</b> (4.625 bpw), averaging ~4.04 bpw.</p><div class="flow"><div class="node"><b>gate + up</b><span>Errors stay inside the expert's nonlinearity.</span></div><div class="node"><b>down</b><span>Added straight into the residual stream — noise hits every downstream layer.</span></div></div><p class="sub">Spending +0.875 bpw only on <code>down</code> recovers disproportionate accuracy for ~0.29 bpw average cost. That 0.83 GB saving vs UD-IQ4_XS is exactly what unlocks the full 262K window (§4).</p><p class="check">40 layers × 256 experts = <b class="cyan">10,240 experts</b>. Dense layers are the small, hot set; experts are the huge, mostly-cold set.</p></div></div>
+</section>
+
+<section id="fidelity"><h2>3. Worked example — fidelity vs. bit budget</h2><p class="sub">Perplexity hides tail failures. FROST is judged by teacher-forced, full-vocabulary comparison vs a BF16 reference: <b>24,249</b> main positions (48 prompts) + <b>7,738</b> held-out positions (32 prompts). Three metrics: <b>Mean TV</b> (average probability shift), <b>CVaR 1%</b> (worst 1% only), and <b>strong flips</b> — confident #1 changes when BF16 led the runner-up by ≥ e≈2.718× (or p ≥ 0.90).</p>
+<div class="card"><label for="metric">Metric</label><select id="metric"><option value="flips">Strong flips — main (lower is better)</option><option value="flipsH">Strong flips — holdout</option><option value="cvar">CVaR 1% — main</option><option value="tv">Mean TV — main</option></select>
+<div class="meter" id="meter" role="img" aria-label="Bar chart of selected fidelity metric"></div>
+<p id="fidelityNote" class="sub"></p><p class="check">FROST3.5 / FROST3 rows report only CVaR and flips in the source (no Mean TV published) — shown as “—” where absent. Main-shard sizes: FROST4 20.46 GB · UD-IQ4_XS 19.11 GB · FROST3.5 18.28 GB · FROST3 17.18 GB.</p></div>
+<div class="grid g3"><div class="card"><p class="stat good">−25%</p><p class="label"><b>FROST4 vs UD-IQ4_XS flips:</b> 94 vs 125 main, 17 vs 22 holdout, zero p≥0.90 flips on holdout. CVaR 0.4259 vs 0.4761.</p></div><div class="card"><p class="stat cyan">−35% / −47%</p><p class="label"><b>FROST3.5 vs IQ3_S / IQ3_XXS:</b> 162 flips vs 248 / 305, at 0.83 GB smaller than UD-IQ4_XS.</p></div><div class="card"><p class="stat warn">Lesson</p><p class="label">Learned dual-bank codebooks + GPTAQ calibration beat wider naive quants. Bits alone mislead.</p></div></div>
+</section>
+
+<section id="vram"><h2>4. The 24 GB packing equation</h2><p class="sub">24,576 MB physical → <b>~24,122 MB usable</b>. Keep <b>≥512 MB free</b> after the longest prefill + image encode, or transient allocations OOM. Place each structure on the tier matching its access pattern — <b>zero SSD KV spill</b>.</p>
+<div class="grid g3">
+<div class="card"><h3>On GPU · ~936 GB/s</h3><p class="sub">All 10,240 experts (no PCIe expert fetch on decode), Q8_0 dense layers, INT8 KV, DFlash-2 drafter ~212 MB, CUDA graph / verification buffers.</p></div>
+<div class="card"><h3>Host RAM · zero GPU VRAM</h3><p class="sub"><b>10.73 GB</b> IQ4_NL N-gram table in system RAM (<code>--ple-io ram</code>). Random rows from RAM avoid slow storage I/O cliffs.</p></div>
+<div class="card"><h3>Host CPU · zero GPU VRAM</h3><p class="sub">mmproj-F16 vision (~858 MB) on CPU threads: <b>0 MB GPU VRAM</b>, median <b>1.15 s</b>/image over 14 encodes. Image tokens still use sequence context.</p></div></div>
+<div class="card"><h3>Budget calculator — published peaks</h3>
+<label for="profile">FROST profile</label><select id="profile"><option value="3">FROST3 — 17.18 GB shard</option><option value="35" selected>FROST3.5 — 18.28 GB shard</option><option value="4">FROST4 — 20.46 GB shard</option></select>
+<label for="ctx">Context (tokens): <output id="ctxOut">262,144</output></label><input id="ctx" type="range" min="32768" max="262144" step="8192" value="262144">
+<label><input type="checkbox" id="streamed"> FROST4 host-RAM-streamed KV (--kv-resident 65536 / 98304, --vram-reserve-mib 512)</label>
+<p id="vramResult" class="sub" style="font-size:17px"></p><div class="bar"><i id="vramBar" style="width:97%"></i></div><p class="check" id="vramCheck"></p>
+<p class="sub"><b>Published anchors:</b> FROST3: 262,144-token INT8 KV peaks 22,377 MB (~1,745 MB free); also 229,376 tokens in FP16 KV at 24,169 MB. FROST3.5: 262,144-token INT8 KV at 23,553 MB (~569 MB free at 261,888; 189.6 tok/s after 261,888 tokens, 224–238 on shorter prompts). FROST4 naively packed at 131,072-token INT8 KV peaks 24,285 MB (~304 MB free — fails the floor). Streamed: ~756 MB free, 195.6–226.8 tok/s, 5,012–5,676 tok/s prefill.</p>
+<p class="sub"><b>Pinned archive:</b> parking a 4,648-token INT8 KV (55.0 MB) in <code>cudaHostAlloc</code> pinned RAM took 60.4 ms; restore took 19.3 ms total (2.50 ms PCIe DMA + 8.5 ms draft rebuild). Time-to-first-token fell 0.909 s → 0.215 s (4.2×) at 265.6 tok/s decode, zero disk writes.</p></div>
+</section>
+
+<section id="spec"><h2>5. Breaking the bandwidth wall: speculative decoding</h2><p class="sub">At batch 1, one token streams ~3B active weights from GDDR6X for a single activation vector. Plain decode caps at <b>172–181 tok/s</b> with Tensor Cores idle. Speculation invents batch work: draft tokens, verify them all in one target-model pass, read the weights once.</p>
+<div class="grid g2"><div class="card"><h3>DFlash-2 (linear drafting)</h3><p class="sub">A ~212 MB drafter predicts a short block; the 35B target verifies in one batched forward pass. Greedy (T=0) output is <b>bit-for-bit identical</b> on/off (36 prompt pairs / 1,920 tokens).</p>
+<p class="label"><b>FROST3.5:</b> 176.6 → <b class="good">238.2 tok/s</b> (230.4 at T=0.8)</p><p class="label"><b>FROST4:</b> 172.3 → <b class="good">186.6</b> (T=0) / <b class="good">207.5</b> (T=0.8 — sampling diversity raises acceptance)</p></div>
+<div class="card"><h3>PASTree-16 (tree drafting)</h3><label for="tau">Accepted tokens per step (τ): <output id="tauOut">3.43</output></label><input id="tau" type="range" min="1" max="5" step="0.01" value="3.43">
+<p id="tauMsg" class="sub"></p><p class="label">A 16-node probability tree verifies all branches at once vs a single linear chain. Published: τ 3.10 → <b class="cyan">3.43</b>, +10.6% greedy, +39.6% post-23K-prefill.</p></div></div>
+<div class="card" style="border-color:var(--amber)"><h3>⚠ The sampling trap — a silent 4× cliff</h3>
+<div class="flow"><label style="margin:0"><input type="checkbox" id="topk"> top_k &gt; 0</label><label style="margin:0"><input type="checkbox" id="topp" checked> top_p &lt; 1.0 (e.g. 0.95)</label><label style="margin:0"><input type="checkbox" id="minp"> min_p &gt; 0</label></div>
+<p id="trapMsg" class="sub" style="font-size:17px"></p>
+<p class="sub">Greedy (T=0) or pure temperature (top_k=0, top_p=1.0, min_p=0.0) runs a fused GPU Gumbel-max sampler inside the CUDA graph — PASTree-16 fully active, ~157–167 tok/s aggregate. Filtered sampling truncates/renormalizes across the 16-branch tree, breaking that path and dropping silently to <b>serial mode (τ=1, no drafting, ~41 tok/s)</b>. Hardware and weights unchanged — one default setting costs 4×.</p></div>
+</section>
+
+<section id="crossover"><h2>6. Worked example — the concurrency crossover</h2><p class="sub">Speculation fills idle cores with draft tokens. But when 4–16 real requests arrive at once (shared ~4,364-token cached prefix, ~265 fresh delta tokens, 192 outputs each), real tokens already fill the cores. Tundra adds paged Q8 KV continuous batching (<code>--parallel 1..16</code>) + <code>--fast-prefill</code> (W4A8 / INT8 Tensor Core prefill), disabling per-slot drafting when parallel &gt; 1.</p>
+<div class="card"><label for="n">Concurrent requests N: <output id="nOut">8</output></label><input id="n" type="range" min="4" max="16" step="4" value="8">
+<div id="crossoverOut"></div>
+<p class="check">Measured on one 300 W RTX 3090, Muse-Glimmer-1.5-30B, Q8 KV, greedy T=0 / pure-temp T=0.2. Delta prefill: p1 1,381 tok/s · p8 fast 2,601 · p16-off 1,551 · p16-fast 2,581.</p></div>
+<div class="grid g3"><div class="card"><p class="stat cyan">N=4 → 8</p><p class="label"><b>Crossover.</b> N=4: PASTree-16 wins (4.62 s vs 5.62 s). N=8: batching wins (7.08 s vs 9.16 s; TTFT p95 2.09 s vs 7.88 s).</p></div><div class="card"><p class="stat good">1.83× / 3.9×</p><p class="label">At N=16, p16 + fast-prefill: wall 18.38→10.04 s, TTFT p95 16.65→4.27 s, aggregate 167.2→306.1 tok/s, 1,322 MB free.</p></div><div class="card"><p class="stat bad">~6.0 GB</p><p class="label"><b>fast-prefill workspace trap.</b> p16-off 7,334 MB free → p16-on 1,322 MB free. Stacking fast-prefill on parallel 1 (drafter buffers) leaves only 290 MB — below the 512 MB floor.</p></div></div>
+</section>
+
+<section id="host"><h2>7. Host-side discipline</h2><div class="grid g2">
+<div class="card"><h3>CPU core partitioning</h3><p class="sub">Two services sharing a host contend for the same cores/caches. Tundra assigns non-overlapping core sets, honoring container cpuset limits.</p><p class="label">One worker: decode <b class="good">145 → 263 tok/s (+81%)</b> · prefill <b class="good">1,524 → 2,930 tok/s (+92%)</b> · host scheduling wait <b>2,743 ms → 1.4 ms</b> per request.</p></div>
+<div class="card"><h3>Explicit zero-disk-spill</h3><p class="sub">Engines that auto-spill to SSD (e.g. up to 25% of free disk) trade millisecond RAM latency for storage stalls and flash wear. Tundra locks it off explicitly:</p><p><span class="pill"><kbd>--conversation-spill-mib 0</kbd></span><span class="pill"><kbd>--ple-io ram</kbd></span><span class="pill"><kbd>--kv-resident</kbd></span><span class="pill"><kbd>--kv-archive-gb</kbd></span><span class="pill">vision on CPU</span></p><p class="sub">Every overflow path lives in pinned host memory. Deterministic end to end.</p></div></div>
+</section>
+
+<section id="summary"><h2>The stack in one view</h2>
+<div class="flow"><div class="node"><b>Pack</b><span>FROST3/3.5/4 codebooks → INT8 K32, ≤64 regs</span></div><span class="arrow">→</span><div class="node"><b>Place</b><span>Experts on GPU, N-grams + archives in pinned RAM, vision on CPU</span></div><span class="arrow">→</span><div class="node"><b>Speculate</b><span>DFlash-2 / PASTree-16 when N is small; pure-temp or greedy sampling</span></div><span class="arrow">→</span><div class="node"><b>Batch</b><span>Paged Q8 + fast-prefill when N ≥ 8</span></div></div>
+<div class="callout">Design rule: every layer is chosen against a physical budget — registers, GB, bits, or GB/s — and the published numbers above show what breaks when one budget is ignored: spills, OOM below 512 MB free, confident flips, or a 4× serial-mode cliff.</div>
+</section>
+</main>
+<footer>Source: SOURCE.md (Tundra v0.3.0 on RTX 3090 / sm_86). Built as a standalone offline teaching canvas — vanilla HTML/CSS/JS only, no external frameworks. Context labels in the source rendered as “redacted-secret” were preserved as published INT8 KV-cache references.</footer>
+<script>
+const $=id=>document.getElementById(id);
+// registers
+function reg(){const v=+$('reg').value;$('regOut').textContent=v;$('regBar').style.width=(v/128*100)+'%';$('regBar').style.background=v<=64?'var(--teal)':v<=96?'var(--amber)':'var(--red)';$('regMsg').innerHTML=v<=64?'<b class="good">Safe zone.</b> ≤64 registers/thread preserves full warp residency — the FROST kernel budget.':v<=96?'<b class="warn">Tight.</b> Above 64, occupancy drops or registers spill into slow local memory.':'<b class="bad">Spill risk.</b> Well above 64/thread — warps lose residency or spill to local memory.';} $('reg').addEventListener('input',reg);reg();
+// FROST anatomy
+const frost={3:{t:'60 bytes / 128 weights',bp:'60 × 8 / 128 = <b>3.75 bits per weight</b> · GGUF type 160',rows:[['Scale — FP16 (sign = bank 0/1)',2,'var(--cyan)'],['Group tables — 16 × 5-bit index',10,'var(--violet)'],['Weights — 128 × 3-bit codebook index',48,'var(--teal)']],n:'Lookup, not raw values: weights are 3-bit indices into learned dual-bank codebooks decoded in shared memory.'},
+4:{t:'74 bytes / 128 weights',bp:'74 × 8 / 128 = <b>4.625 bits per weight</b> · GGUF type 161',rows:[['Scale — FP16 (sign = bank 0/1)',2,'var(--cyan)'],['Group tables — 16 × 4-bit index',8,'var(--violet)'],['Weights — 128 × signed 4-bit values',64,'var(--teal)']],n:'Signed 4-bit values directly, with 4-bit group tables. Higher fidelity (94 main flips) at 20.46 GB.'},
+35:{t:'~4.04 bits / routed weight',bp:'<b>gate + up:</b> FROST3 (3.75 bpw) · <b>down:</b> FROST4 (4.625 bpw) — asymmetric projection packing',rows:[['gate projection — FROST3 blocks',60,'var(--teal)'],['up projection — FROST3 blocks',60,'var(--teal)'],['down projection — FROST4 blocks',74,'var(--cyan)']],n:'Illustrative per-128-weight block sizes per projection. Average cost ~0.29 bpw over FROST3, main shard 18.28 GB.'}};
+function showFrost(k){['3','4','35'].forEach(x=>{const b=$('btn'+x);b.classList.toggle('active',x===k);b.setAttribute('aria-pressed',x===k)});const d=frost[k];$('frostTitle').textContent=d.t;$('frostBp').innerHTML=d.bp;$('frostBars').innerHTML=d.rows.map(r=>`<p class="label" style="margin:10px 0 4px">${r[0]} — <b>${r[1]} B</b></p><div class="bar"><i style="width:${r[1]/74*100}%;background:${r[2]}"></i></div>`).join('');$('frostNote').textContent=d.n;}
+$('btn3').onclick=()=>showFrost('3');$('btn4').onclick=()=>showFrost('4');$('btn35').onclick=()=>showFrost('35');showFrost('3');
+// fidelity
+const data=[
+{name:'FROST4',flips:94,flipsH:17,cvar:0.4259,tv:0.03309,sz:'20.46 GB'},
+{name:'UD-IQ4_XS',flips:125,flipsH:22,cvar:0.4761,tv:0.03637,sz:'19.11 GB'},
+{name:'FROST3.5',flips:162,flipsH:31,cvar:0.4973,tv:null,sz:'18.28 GB'},
+{name:'FROST3',flips:194,flipsH:39,cvar:0.5535,tv:null,sz:'17.18 GB'}];
+const notes={flips:'FROST4 (94) beats the conventional UD-IQ4_XS (125) despite more bytes — calibration + learned codebooks. FROST3.5 (162) still beats IQ3_S (248) and IQ3_XXS (305).',flipsH:'Holdout confirms it out-of-sample: FROST4 17 vs 22; FROST3.5 31 vs IQ3 baselines above.',cvar:'Worst-1% tail: FROST4 0.4259 is the only sub-0.43 value — averages hide these tails, CVaR exposes them.',tv:'Mean TV: FROST4 0.03309 vs UD-IQ4_XS 0.03637. FROST3.5/3 did not publish Mean TV in the source.'};
+function chart(){const k=$('metric').value,rows=data.filter(d=>d[k]!=null),max=Math.max(...rows.map(d=>d[k]));
+$('meter').innerHTML=rows.map(d=>`<div class="col"><b>${d[k]}</b><div class="fill" style="height:${Math.max(8,d[k]/max*160)}px;background:${d.name==='FROST4'?'var(--teal)':d.name==='FROST3.5'?'var(--cyan)':'var(--blue)'}"></div><span>${d.name}<br>${d.sz}</span></div>`).join('')+(data.some(d=>d[k]==null)?`<div class="col"><b>—</b><div class="fill" style="height:8px"></div><span>${data.filter(d=>d[k]==null).map(d=>d.name).join('<br>')}</span></div>`:'');
+$('fidelityNote').textContent=notes[k];} $('metric').addEventListener('change',chart);chart();
+// VRAM
+function vram(){const p=$('profile').value,ctx=+$('ctx').value;$('ctxOut').textContent=ctx.toLocaleString();
+let peak,free,txt,ok;
+const frac=ctx/262144;
+if(p==='3'){peak=Math.round(22377*frac+1200);if(ctx===262144)peak=22377;txt=`FROST3 at ${ctx.toLocaleString()} tokens: peak <b>${peak.toLocaleString()} MB</b>`;}
+else if(p==='35'){peak=Math.round(23553*frac+1100);if(ctx===262144)peak=23553;if(ctx===261888)peak=23553;txt=`FROST3.5 at ${ctx.toLocaleString()} tokens: peak <b>${peak.toLocaleString()} MB</b> (published: 23,553 MB at 262,144 / 261,888)`;}
+else{if($('streamed').checked){peak=24122-756;txt=`FROST4, host-RAM-streamed KV (--kv-resident 65536): peak <b>23,366 MB</b>, ~2.58 GB pinned host RAM, full 262,144-token window.`;}else if(ctx<=131072){peak=Math.round(24285*ctx/131072+900);if(ctx===131072)peak=24285;txt=`FROST4 naively packed at ${ctx.toLocaleString()} tokens: peak <b>${peak.toLocaleString()} MB</b> (published 24,285 MB at 131,072).`;}else{peak=24285+Math.round((ctx-131072)/8192*40);txt=`FROST4 naively packed at ${ctx.toLocaleString()} tokens: peak <b>${peak.toLocaleString()} MB</b> — exceeds usable memory.`;}}
+free=24122-peak;$('vramResult').innerHTML=txt+` → <b class="${free>=512?'good':'bad'}">${free.toLocaleString()} MB free</b> (floor: 512 MB).`;
+$('vramBar').style.width=Math.min(100,peak/24576*100)+'%';$('vramBar').style.background=free>=512?'var(--teal)':free>=0?'var(--amber)':'var(--red)';
+$('vramCheck').textContent=free>=512?'PASS — above the 512 MB operational floor.':free>=0?'FAIL — below the 512 MB floor; use streamed KV or a smaller shard.':'OOM — exceeds 24,122 MB usable.';}
+['profile','ctx','streamed'].forEach(id=>$(id).addEventListener('input',vram));vram();
+// tau
+function tau(){const v=+$('tau').value;$('tauOut').textContent=v.toFixed(2);$('tauMsg').innerHTML=v>=3.43?`<b class="good">τ=${v.toFixed(2)}</b> — PASTree-16 tree regime: more accepted tokens per verification pass than the 3.10 linear chain.`:`τ=${v.toFixed(2)} — ${v<=1.05?'<b class="bad">τ≈1 = serial mode:</b> no drafting, ~41 tok/s.':'Below the published tree value (3.43); a longer linear chain (3.10) already loses branches on the first wrong token.'}`;} $('tau').addEventListener('input',tau);tau();
+// trap
+function trap(){const f=$('topk').checked||$('topp').checked||$('minp').checked;$('trapMsg').innerHTML=f?'<b class="bad">FILTERED → serial mode.</b> τ=1, no drafting, ~<b>41 tok/s</b>. CUDA-graph GPU Gumbel-max path broken by truncation/renormalization.':'<b class="good">GPU graph mode.</b> Fused GPU Gumbel-max sampler inside the CUDA graph; PASTree-16 fully active (~157–167 tok/s aggregate).';} ['topk','topp','minp'].forEach(id=>$(id).addEventListener('change',trap));trap();
+// crossover
+const cross={4:{p1:['4.62 s','3.59 s','166.3'],p8:['5.61 s','1.05 s','137.0'],p16off:['6.15 s','1.59 s','124.9'],p16fast:['5.62 s','1.06 s','136.7']},
+8:{p1:['9.16 s','7.88 s','167.7'],p8:['7.08 s','2.09 s','216.8'],p16off:['8.17 s','3.18 s','188.0'],p16fast:['7.10 s','2.11 s','216.4']},
+16:{p1:['18.38 s','16.65 s','167.2'],p8:['13.89 s','8.88 s','221.1'],p16off:['12.17 s','6.40 s','252.5'],p16fast:['10.04 s','4.27 s','306.1']}};
+function crossFn(){const n=+$('n').value;$('nOut').textContent=n;const d=cross[n];const win=n===4?'p1':'p16fast';
+const rows=[['p1 · PASTree-16, fast-prefill OFF',d.p1,'5,260 MB'],['p8 · fast-prefill ON',d.p8,'1,328 MB'],['p16 · fast-prefill OFF',d.p16off,'7,334 MB'],['p16 · fast-prefill ON',d.p16fast,'1,322 MB']];
+$('crossoverOut').innerHTML=`<p class="sub">At <b>N=${n}</b>, ${n===4?'single-slot <b>PASTree-16 wins</b> (4.62 s) — 16 draft tokens beat a batch of 4 real users.':'<b>paged batching + fast-prefill wins</b> — real tokens already fill the Tensor Cores.'}</p><div style="overflow-x:auto"><table><tr><th>Mode</th><th>Wall</th><th>TTFT p95</th><th>Aggregate tok/s</th><th>Min free VRAM</th></tr>${rows.map((r,i)=>`<tr class="${['p1','p8','p16off','p16fast'][i]===win?'win':''}"><td>${r[0]} ${['p1','p8','p16off','p16fast'][i]===win?'★':''}</td><td><b>${r[1][0]}</b></td><td>${r[1][1]}</td><td><b>${r[1][2]}</b></td><td>${r[2]}</td></tr>`).join('')}</table></div>`;}
+$('n').addEventListener('input',crossFn);crossFn();
+</script></body></html>

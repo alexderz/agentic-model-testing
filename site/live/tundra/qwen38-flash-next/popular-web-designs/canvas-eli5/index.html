@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Giant Brain and the Tiny Backpack — Tundra on an RTX 3090, like you're 5</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='5' width='12' height='9' rx='2.5' fill='%23f3c9ae' stroke='%231c1c1c'/%3E%3Ccircle cx='6' cy='3.5' r='2.2' fill='%23eeddb0' stroke='%231c1c1c'/%3E%3C/svg%3E">
+<style>
+  /* ============ Lovable design tokens ============ */
+  :root{
+    --cream:#f7f4ed;
+    --charcoal:#1c1c1c;
+    --muted:#5f5f5d;
+    --border:#eceae4;
+    --ink-82:rgba(28,28,28,.82);
+    --ink-40:rgba(28,28,28,.4);
+    --ink-04:rgba(28,28,28,.04);
+    --ink-03:rgba(28,28,28,.03);
+    --offwhite:#fcfbf8;
+    --focus-shadow:rgba(0,0,0,.1) 0px 4px 12px;
+    --inset:rgba(255,255,255,.2) 0px .5px 0px 0px inset, rgba(0,0,0,.2) 0px 0px 0px .5px inset, rgba(0,0,0,.05) 0px 1px 2px 0px;
+    /* soft art pastels only (hero wash per brand: pinks, oranges, blues) */
+    --peach:#f3c9ae; --peach-soft:#f8e3d4;
+    --sage:#bcd6c3; --sage-soft:#e2eee5;
+    --sky:#b9c8e0; --sky-soft:#dfe6f1;
+    --butter:#eeddb0; --butter-soft:#f5ecd7;
+    --blush:#ecc3c3;
+    --font:'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  [hidden]{display:none !important;}
+  html{scroll-behavior:smooth;}
+  body{
+    font-family:var(--font);
+    background:var(--cream);
+    color:var(--charcoal);
+    font-size:16px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  .wrap{max-width:1080px; margin:0 auto; padding:0 20px;}
+  section{scroll-margin-top:86px; padding:88px 0 24px;}
+  @media (max-width:640px){ section{padding:56px 0 12px;} }
+
+  /* ============ nav ============ */
+  .topnav{
+    position:sticky; top:0; z-index:50;
+    background:rgba(247,244,237,.92);
+    backdrop-filter:blur(6px);
+    border-bottom:1px solid var(--border);
+  }
+  .topnav .wrap{display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding-top:10px; padding-bottom:10px;}
+  .brand{font-weight:600; letter-spacing:-.4px; font-size:16px; white-space:nowrap;}
+  .brand .dot{display:inline-block; width:10px; height:10px; border-radius:9999px; background:var(--peach); margin-right:8px; vertical-align:baseline;}
+  .pills{display:flex; flex-wrap:wrap; gap:6px;}
+  .pills a{
+    font-size:13px; color:var(--charcoal); text-decoration:none;
+    border:1px solid var(--border); border-radius:9999px; padding:5px 12px;
+    background:var(--cream); transition:background .15s;
+  }
+  .pills a:hover{background:var(--ink-04);}
+
+  /* ============ hero ============ */
+  .hero{position:relative; padding-top:64px;}
+  .hero-wash{
+    position:absolute; inset:-40px 0 0 0; z-index:-1;
+    background:
+      radial-gradient(520px 300px at 18% 8%, var(--peach-soft), transparent 70%),
+      radial-gradient(520px 320px at 82% 14%, var(--sky-soft), transparent 70%),
+      radial-gradient(600px 340px at 55% 40%, var(--butter-soft), transparent 72%);
+  }
+  .eyebrow{
+    display:inline-block; font-size:13px; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--muted); border:1px solid var(--border); border-radius:9999px; padding:6px 14px; background:var(--cream);
+  }
+  h1{
+    font-size:clamp(32px, 7.2vw, 58px); font-weight:600; line-height:1.06;
+    letter-spacing:-1.4px; margin:18px 0 16px; max-width:16ch;
+  }
+  .hero-sub{font-size:clamp(16px,2.4vw,19px); color:var(--muted); max-width:56ch; line-height:1.45;}
+  .stats{display:flex; flex-wrap:wrap; gap:10px; margin:26px 0 8px;}
+  .stat{border:1px solid var(--border); border-radius:12px; background:var(--cream); padding:12px 16px; min-width:130px; flex:1 1 130px;}
+  .stat b{display:block; font-size:clamp(20px,3.2vw,28px); font-weight:600; letter-spacing:-.6px;}
+  .stat span{font-size:13px; color:var(--muted);}
+  .hero-art{margin:30px auto 6px; max-width:640px;}
+  .hero-art svg{width:100%; height:auto; display:block;}
+
+  /* ============ sections ============ */
+  .kicker{font-size:13px; font-weight:600; color:var(--muted); letter-spacing:.08em; text-transform:uppercase; margin-bottom:10px;}
+  h2{font-size:clamp(24px, 4.6vw, 40px); font-weight:600; letter-spacing:-1.0px; line-height:1.08; margin-bottom:14px;}
+  h3{font-size:19px; font-weight:600; letter-spacing:-.3px; margin-bottom:8px;}
+  p.lede{color:var(--ink-82); max-width:64ch; margin-bottom:14px;}
+  p.note{color:var(--muted); font-size:14px; max-width:64ch;}
+  .num{font-family:var(--mono); font-size:.92em;}
+
+  .card{
+    background:var(--cream); border:1px solid var(--border); border-radius:12px; padding:20px;
+  }
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:18px;}
+  @media (max-width:760px){ .grid2{grid-template-columns:1fr;} }
+
+  button.btn{
+    font-family:var(--font); font-size:14px; color:var(--charcoal);
+    background:var(--cream); border:1px solid var(--ink-40); border-radius:6px; padding:8px 14px; cursor:pointer;
+  }
+  button.btn:active{opacity:.8;}
+  button.btn:focus-visible, input:focus-visible, .switch:focus-visible{outline:2px solid rgba(59,130,246,.5); outline-offset:2px; box-shadow:var(--focus-shadow);}
+  button.btn.solid{background:var(--charcoal); color:var(--offwhite); border:1px solid var(--charcoal); box-shadow:var(--inset);}
+  button.btn.on{background:var(--charcoal); color:var(--offwhite); border:1px solid var(--charcoal); box-shadow:var(--inset);}
+  .btnrow{display:flex; flex-wrap:wrap; gap:8px; margin:14px 0;}
+
+  /* reveal animation */
+  .reveal{opacity:0; transform:translateY(14px); transition:opacity .5s ease, transform .5s ease;}
+  .reveal.in{opacity:1; transform:none;}
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto;}
+    .reveal{opacity:1; transform:none; transition:none;}
+    *{animation-duration:.001s !important; transition-duration:.001s !important;}
+  }
+
+  /* ============ ch2 pipeline ============ */
+  .pipe{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px;}
+  .pipe .step{
+    border:1px solid var(--border); border-radius:12px; padding:10px 12px; background:var(--cream);
+    font-size:13.5px; line-height:1.35; max-width:150px; flex:0 1 auto;
+  }
+  .pipe .step b{display:block; font-size:13px;}
+  .pipe .step small{color:var(--muted);}
+  .pipe .arr{color:var(--ink-40); font-size:18px;}
+  .pipe .step.bad{background:var(--blush);}
+  .pipe .step.good{background:var(--sage-soft);}
+  #pipeCaption{font-size:14px; color:var(--muted); margin-top:12px; min-height:44px;}
+
+  /* ============ ch3 frost boxes ============ */
+  .bytebar{display:flex; width:100%; height:56px; border:1px solid var(--border); border-radius:12px; overflow:hidden; margin:12px 0 6px;}
+  .bytebar div{display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--charcoal); overflow:hidden; white-space:nowrap; transition:width .45s ease;}
+  .seg-scale{background:var(--butter);} .seg-legend{background:var(--sky);} .seg-codes{background:var(--sage);}
+  .legendrow{display:flex; flex-wrap:wrap; gap:12px; font-size:13px; color:var(--muted); margin-bottom:8px;}
+  .legendrow i{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px;}
+  .frostline{font-size:15px; margin:8px 0 2px;}
+  .frostline b{font-weight:600;}
+  #frostNote{font-size:14px; color:var(--muted); margin-top:10px; min-height:60px;}
+  .ffnrow{display:flex; flex-wrap:wrap; gap:10px; margin-top:10px;}
+  .ffn{border:1px solid var(--border); border-radius:12px; padding:10px 12px; flex:1 1 140px; font-size:13px;}
+  .ffn b{display:block; font-size:14px; margin-bottom:4px;}
+  .ffn.important{border-color:var(--ink-40); background:var(--butter-soft);}
+
+  /* ============ ch4 fidelity chart ============ */
+  .chart{margin-top:16px; display:grid; gap:10px;}
+  .crow{display:grid; grid-template-columns:minmax(110px,1.15fr) 3fr auto; gap:10px; align-items:center; font-size:13.5px;}
+  .crow .name{text-align:right; color:var(--ink-82); line-height:1.25;}
+  .crow .name small{display:block; color:var(--muted); font-size:11.5px;}
+  .track{background:var(--ink-03); border:1px solid var(--border); border-radius:9999px; height:22px; overflow:hidden;}
+  .fillbar{height:100%; width:0; border-radius:9999px; background:var(--peach); transition:width .8s ease;}
+  .crow.good .fillbar{background:var(--sage);}
+  .crow.best .fillbar{background:var(--sky);}
+  .crow .val{font-weight:600; font-variant-numeric:tabular-nums; min-width:34px;}
+
+  /* ============ ch5 vram meter ============ */
+  .vramgrid{display:grid; grid-template-columns:220px 1fr; gap:18px; margin-top:16px; align-items:start;}
+  @media (max-width:760px){ .vramgrid{grid-template-columns:1fr;} }
+  .meter{
+    position:relative; width:100%; max-width:220px; height:300px; margin:0 auto;
+    border:1px solid var(--ink-40); border-radius:16px; background:var(--ink-03); overflow:hidden;
+  }
+  .meterfill{position:absolute; left:0; right:0; bottom:0; background:var(--sky); transition:height .5s ease, background .3s;}
+  .meter.over .meterfill{background:var(--blush);}
+  .safeline{position:absolute; left:0; right:0; border-top:2px dashed var(--ink-40);}
+  .safeline span{position:absolute; right:6px; top:-18px; font-size:11px; color:var(--muted);}
+  .meterscale{position:absolute; top:6px; left:8px; font-size:11px; color:var(--muted);}
+  #vramStatus{text-align:center; font-size:14px; margin-top:10px; color:var(--ink-82); min-height:24px;}
+  #vramNote{font-size:14px; color:var(--muted); min-height:80px;}
+  .pockets{display:grid; gap:10px; margin-top:14px;}
+  .pocket{display:flex; gap:10px; align-items:flex-start; border:1px solid var(--border); border-radius:12px; padding:12px 14px; font-size:14px;}
+  .pocket .em{flex:0 0 auto; width:34px; height:34px; border-radius:9999px; display:flex; align-items:center; justify-content:center; font-size:16px;}
+  .pocket b{display:block;}
+  .pocket small{color:var(--muted);}
+
+  /* ============ ch6 speculation ============ */
+  .stage{
+    display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+    border:1px solid var(--border); border-radius:16px; padding:18px; margin-top:14px; background:var(--cream);
+  }
+  .actor{position:relative; text-align:center; flex:0 0 auto;}
+  .actor svg{display:block;}
+  .actor .tag{font-size:12px; color:var(--muted); margin-top:4px;}
+  .actor.pulse svg .body{fill:var(--butter);}
+  .tokstrip{display:flex; flex-wrap:wrap; gap:8px; min-height:44px; flex:1 1 180px; align-items:center;}
+  .tok{
+    border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:13px;
+    background:var(--sage-soft); animation:pop .3s ease;
+  }
+  .tok.ghost{background:var(--butter-soft); border-style:dashed; color:var(--muted);}
+  .tok.slow{background:var(--blush);}
+  @keyframes pop{from{transform:scale(.7); opacity:0;} to{transform:scale(1); opacity:1;}}
+  .bigspeed{font-size:clamp(22px,4vw,30px); font-weight:600; letter-spacing:-.6px; margin-top:10px;}
+  .bigspeed span{color:var(--muted); font-size:14px; font-weight:400; letter-spacing:0;}
+  #demoStatus{font-size:14px; color:var(--muted); margin-top:8px; min-height:42px; max-width:64ch;}
+  .switchrow{display:flex; align-items:center; gap:10px; font-size:14px; margin-top:12px; flex-wrap:wrap;}
+  .switch{width:46px; height:26px; border-radius:9999px; border:1px solid var(--ink-40); background:var(--cream); position:relative; cursor:pointer; flex:0 0 auto;}
+  .switch::after{content:""; position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:9999px; background:var(--charcoal); transition:left .2s;}
+  .switch[aria-checked="true"]{background:var(--blush);}
+  .switch[aria-checked="true"]::after{left:22px;}
+
+  /* ============ ch7 slider ============ */
+  .sliderbox{margin-top:16px;}
+  input[type=range]{width:100%; max-width:460px; accent-color:var(--charcoal);}
+  .friendcount{font-size:clamp(20px,3.4vw,26px); font-weight:600; letter-spacing:-.4px; margin:6px 0 2px;}
+  .versus{display:grid; gap:10px; margin-top:12px; max-width:640px;}
+  .vrow{display:grid; grid-template-columns:minmax(120px,1.35fr) 3fr 74px; gap:10px; align-items:center; font-size:13.5px;}
+  .vrow .name{color:var(--ink-82); line-height:1.25; text-align:right;}
+  .vrow .name small{display:block; color:var(--muted); font-size:11.5px;}
+  .vtrack{background:var(--ink-03); border:1px solid var(--border); border-radius:9999px; height:24px; overflow:hidden;}
+  .vfill{height:100%; border-radius:9999px; background:var(--peach); transition:width .3s ease;}
+  .vrow.win .vfill{background:var(--sage);}
+  .vrow .secs{font-variant-numeric:tabular-nums; font-weight:600;}
+  #winnerLine{margin-top:12px; font-size:15px; min-height:48px; max-width:64ch;}
+  #winnerLine b{font-weight:600;}
+
+  /* ============ ch8 rules / recap ============ */
+  .rules{display:grid; grid-template-columns:repeat(2,1fr); gap:14px; margin-top:18px;}
+  @media (max-width:760px){ .rules{grid-template-columns:1fr;} }
+  .rule{border:1px solid var(--border); border-radius:12px; padding:16px 18px;}
+  .rule .n{font-size:12px; color:var(--muted); font-weight:600; letter-spacing:.08em; text-transform:uppercase;}
+  .rule h3{margin:6px 0 6px;}
+  .rule p{font-size:14px; color:var(--ink-82);}
+  .rule .up{font-family:var(--mono); font-size:13px; color:var(--muted); display:block; margin-top:8px;}
+
+  footer{border-top:1px solid var(--border); margin-top:64px; padding:28px 0 40px;}
+  footer p{font-size:13px; color:var(--muted); max-width:70ch;}
+
+  .trap-note{border:1px solid var(--ink-40); border-radius:12px; padding:14px 16px; margin-top:16px; font-size:14px; background:var(--blush);}
+</style>
+</head>
+<body>
+
+<nav class="topnav" aria-label="Chapters">
+  <div class="wrap">
+    <span class="brand"><span class="dot" aria-hidden="true"></span>Giant Brain · Tiny Backpack</span>
+    <div class="pills">
+      <a href="#s1">Backpack</a>
+      <a href="#s2">Shortcut</a>
+      <a href="#s3">Folded boxes</a>
+      <a href="#s4">Better, smaller</a>
+      <a href="#s5">Packing</a>
+      <a href="#s6">Guessing</a>
+      <a href="#s7">Playdate</a>
+      <a href="#s8">House rules</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="hero-wash" aria-hidden="true"></div>
+  <div class="wrap">
+    <span class="eyebrow">Explained like you're 5</span>
+    <h1>The giant brain and the tiny backpack</h1>
+    <p class="hero-sub">How one little computer card — a GeForce RTX&nbsp;3090 with a 24&nbsp;gigabyte backpack — carries a robot brain with 35&nbsp;billion tiny knobs, and still writes more than 220 words a minute. Four grown-up tricks make it work: fold things small, feed the fast machine directly, park things where hands can reach them, and share the work when lots of friends ask at once.</p>
+    <div class="stats" role="list">
+      <div class="stat" role="listitem"><b>35&nbsp;billion</b><span>tiny knobs (parameters)</span></div>
+      <div class="stat" role="listitem"><b>10,240</b><span>expert helpers to ask</span></div>
+      <div class="stat" role="listitem"><b>24&nbsp;GB</b><span>backpack (one card)</span></div>
+      <div class="stat" role="listitem"><b>220+</b><span>tokens per second</span></div>
+    </div>
+    <div class="hero-art reveal">
+      <svg viewBox="0 0 640 260" role="img" aria-label="A big friendly brain trying to fit inside a small backpack">
+        <ellipse cx="320" cy="238" rx="250" ry="14" fill="rgba(28,28,28,.05)"/>
+        <!-- backpack -->
+        <rect x="330" y="90" width="230" height="150" rx="26" fill="var(--peach)" stroke="var(--ink-40)"/>
+        <rect x="356" y="120" width="70" height="52" rx="10" fill="var(--peach-soft)" stroke="var(--ink-40)"/>
+        <path d="M360 90 q35 -34 70 0 M460 90 q35 -34 70 0" fill="none" stroke="var(--ink-40)" stroke-width="4"/>
+        <text x="445" y="218" text-anchor="middle" font-size="15" fill="var(--charcoal)">24 GB backpack</text>
+        <!-- brain -->
+        <path d="M110 165 q-46 -14 -30 -58 q-30 -36 14 -56 q10 -40 58 -30 q26 -30 62 -10 q44 -12 52 28 q40 8 26 50 q24 34 -18 54 q-6 44 -56 34 q-30 26 -60 0 q-40 16 -48 -12 z"
+              fill="var(--butter)" stroke="var(--ink-40)" stroke-width="2"/>
+        <path d="M118 118 q30 -14 52 6 M150 82 q10 24 38 22 M196 150 q26 -4 34 -26 M136 152 q22 12 44 2" fill="none" stroke="var(--ink-40)" stroke-width="2.5" stroke-linecap="round"/>
+        <circle cx="150" cy="122" r="5" fill="var(--charcoal)"/>
+        <circle cx="206" cy="122" r="5" fill="var(--charcoal)"/>
+        <path d="M160 148 q14 12 32 0" fill="none" stroke="var(--charcoal)" stroke-width="3" stroke-linecap="round"/>
+        <text x="170" y="238" text-anchor="middle" font-size="15" fill="var(--charcoal)">35-billion-knob brain</text>
+        <!-- arrow -->
+        <path d="M262 160 H318 m0 0 l-14 -10 m14 10 l-14 10" fill="none" stroke="var(--ink-40)" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- ============ 1 ============ -->
+<section id="s1" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 1 · The problem</p>
+    <h2>A school of 10,240 helpers, one tiny backpack</h2>
+    <p class="lede">Our robot brain isn't one big blob — it's a school of <b>10,240 tiny helper experts</b> (40 classrooms × 256 helpers). When the robot says one word, only a handful of helpers wake up — about <span class="num">3&nbsp;billion</span> of the <span class="num">35&nbsp;billion</span> knobs get used. It's like asking one question in a huge school and only a few kids ever answer.</p>
+    <p class="lede">But <b>every single helper still has to live inside the backpack</b> — the card's 24&nbsp;gigabytes of memory (about 24,122&nbsp;MB you can actually use). The backpack is the whole world: if anything doesn't fit, the robot has a tantrum (a crash). All the tricks below are ways to fit a giant school into one tiny backpack <em>and</em> make it run super fast.</p>
+  </div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section id="s2" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 2 · Trick one</p>
+    <h2>The unpacking detour (and the shortcut)</h2>
+    <p class="lede">To save backpack space, helpers' answers are stored <b>folded up small</b> — grown-ups call that <em>quantization</em>. The old programs used to <b>unfold everything into big numbers before doing any math</b>. That detour costs three things at once: the math desk gets cluttered, huge piles of unfolded numbers block the hallway, and the card's <b>fast math machine</b> (its INT8 Tensor Cores, which love small, tidy numbers) sits there doing nothing.</p>
+    <div class="btnrow" role="group" aria-label="Choose pipeline">
+      <button class="btn on" id="btnOld" type="button">The old detour</button>
+      <button class="btn" id="btnNew" type="button">The FROST shortcut</button>
+    </div>
+    <div class="pipe" id="pipeOld">
+      <div class="step"><b>Folded box</b><small>small answers in memory</small></div>
+      <span class="arr" aria-hidden="true">→</span>
+      <div class="step bad"><b>Unfold to big numbers</b><small>messy desk, big piles</small></div>
+      <span class="arr" aria-hidden="true">→</span>
+      <div class="step bad"><b>Slow math</b><small>fast machine idles</small></div>
+    </div>
+    <div class="pipe" id="pipeNew" hidden>
+      <div class="step"><b>Folded box</b><small>small answers in memory</small></div>
+      <span class="arr" aria-hidden="true">→</span>
+      <div class="step good"><b>Read the codebook</b><small>right at the math bench (shared memory)</small></div>
+      <span class="arr" aria-hidden="true">→</span>
+      <div class="step good"><b>Fast machine</b><small>INT8 K32 Tensor Cores, no unpacking</small></div>
+    </div>
+    <p id="pipeCaption">The old way pays three penalties every time: extra desk clutter (registers), bigger piles before math, and the fast INT8 pipeline unused.</p>
+    <p class="note">The shortcut program is called <b>FROST</b> (part of Tundra v0.3.0). Its boxes are drawn to match the card's exact bench sizes, and its kernels keep their hands small — at most 64 registers per thread, nothing spilled — so everyone stays busy.</p>
+  </div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section id="s3" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 3 · Trick two</p>
+    <h2>Folded boxes with a paint-by-number legend</h2>
+    <p class="lede">Every FROST box holds <b>128 answers</b>, sorted into <b>16 groups of 8</b>. Each box has one little scale sticker — and the sticker's tiny flip side picks which of <b>two learned legends</b> (codebooks) to read the numbers with. It's paint-by-number: the box doesn't store the whole picture, just tiny numbers and a legend that says which color each number means.</p>
+    <div class="btnrow" role="group" aria-label="Choose FROST format">
+      <button class="btn on" data-frost="f3" type="button">FROST3</button>
+      <button class="btn" data-frost="f4" type="button">FROST4</button>
+      <button class="btn" data-frost="f35" type="button">FROST3.5</button>
+    </div>
+    <div class="card" aria-live="polite">
+      <div class="legendrow"><span><i style="background:var(--butter)"></i>scale sticker</span><span><i style="background:var(--sky)"></i>legend pointer</span><span><i style="background:var(--sage)"></i>folded answers</span></div>
+      <div class="bytebar" id="bytebar" role="img" aria-label="Byte layout of one 128-weight FROST box"></div>
+      <p class="frostline" id="frostLine"></p>
+      <div class="ffnrow" id="ffnrow" hidden>
+        <div class="ffn"><b>gate &amp; up (inside the helper's room)</b>packed tight — FROST3, 3.75 bits each. Mistakes here stay inside the helper.</div>
+        <div class="ffn important"><b>down (writes in the shared notebook)</b>extra care — FROST4, 4.625 bits each. This answer goes straight into the notebook every later helper reads!</div>
+      </div>
+      <p id="frostNote"></p>
+    </div>
+    <p class="note" style="margin-top:12px;">Spending just <b>+0.875 bits</b> on the one part that writes into the shared notebook buys back a big chunk of accuracy for only about <b>0.29 bits</b> on average. That's FROST3.5.</p>
+  </div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section id="s4" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 4 · A surprise</p>
+    <h2>Smaller boxes can still be <em>better</em></h2>
+    <p class="lede">More crayons doesn't automatically mean a better picture. A <b>learned legend</b> (codebook) beats a bigger box of plain crayons. We counted something called <b>"confident flips"</b> — times the squished robot picked a different favorite word even though the big robot was very sure. Fewer flips is better. Here's the score on the same test:</p>
+    <div class="chart" id="chart">
+      <div class="crow best" data-w="94"><span class="name">FROST4 <small>20.46 GB</small></span><div class="track"><div class="fillbar"></div></div><span class="val">94</span></div>
+      <div class="crow" data-w="125"><span class="name">UD-IQ4_XS <small>old 4-bit, 19.11 GB</small></span><div class="track"><div class="fillbar"></div></div><span class="val">125</span></div>
+      <div class="crow good" data-w="162"><span class="name">FROST3.5 <small>18.28 GB</small></span><div class="track"><div class="fillbar"></div></div><span class="val">162</span></div>
+      <div class="crow" data-w="194"><span class="name">FROST3 <small>17.18 GB</small></span><div class="track"><div class="fillbar"></div></div><span class="val">194</span></div>
+      <div class="crow" data-w="248"><span class="name">IQ3_S <small>old 3-bit</small></span><div class="track"><div class="fillbar"></div></div><span class="val">248</span></div>
+      <div class="crow" data-w="305"><span class="name">IQ3_XXS <small>old 3-bit</small></span><div class="track"><div class="fillbar"></div></div><span class="val">305</span></div>
+    </div>
+    <p class="note" style="margin-top:14px;"><b>FROST4</b> flips 25% less often than the old 4-bit box (94 vs 125). And <b>FROST3.5</b> — the sweet spot — flips 35% less than IQ3_S (162 vs 248) and 47% less than IQ3_XXS, while being 0.83&nbsp;GB <em>smaller</em> than the old 4-bit box… which is exactly the wiggle room that lets the robot remember a whole <span class="num">262,144</span>-token story in the backpack.</p>
+  </div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section id="s5" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 5 · Trick three</p>
+    <h2>Backpack Tetris: every thing next to the hand that reaches for it</h2>
+    <p class="lede">The card has <span class="num">24,122&nbsp;MB</span> to use — and grown-ups insist on keeping at least <span class="num">512&nbsp;MB</span> free as a pillow, so a sudden stretch never crashes the robot. Tap a box size to see how much backpack it uses:</p>
+    <div class="btnrow" role="group" aria-label="Choose shard size">
+      <button class="btn on" data-vram="f3" type="button">FROST3 · 17.18 GB</button>
+      <button class="btn" data-vram="f35" type="button">FROST3.5 · 18.28 GB</button>
+      <button class="btn" data-vram="f4" type="button">FROST4 · 20.46 GB</button>
+    </div>
+    <div class="vramgrid">
+      <div>
+        <div class="meter" id="meter" role="img" aria-label="Video memory used out of 24,122 MB, with a 512 MB safety pillow at the top">
+          <span class="meterscale">24,122 MB</span>
+          <div class="meterfill" id="meterFill" style="height:0%"></div>
+          <div class="safeline" id="safeline" style="bottom:calc(512 / 24122 * 100%)"><span>keep 512 MB free</span></div>
+        </div>
+        <p id="vramStatus" aria-live="polite"></p>
+      </div>
+      <div class="card">
+        <h3 id="vramTitle"></h3>
+        <p id="vramNote" aria-live="polite"></p>
+        <div class="btnrow" id="fixrow" hidden>
+          <button class="btn on" id="btnFix" type="button">Tundra's fix: park old memories on the desk</button>
+        </div>
+        <div class="pockets">
+          <div class="pocket"><span class="em" style="background:var(--sky-soft)">🎒</span><span><b>In the backpack (GPU, ~936 GB/s):</b><small>all 10,240 helpers stay pinned so the robot never waits, plus the tiny 212&nbsp;MB guesser-friend and current memories (KV cache).</small></span></div>
+          <div class="pocket"><span class="em" style="background:var(--butter-soft)">📚</span><span><b>On the desk (system RAM, free!):</b><small>the giant 10.73&nbsp;GB word-look-up dictionary lives completely outside the backpack — zero VRAM, zero slow basement (disk) reads.</small></span></div>
+          <div class="pocket"><span class="em" style="background:var(--sage-soft)">🖼️</span><span><b>With the other brain (CPU):</b><small>picture-reading (the 858&nbsp;MB vision projector) runs on the computer's regular brain — it added 0&nbsp;MB of VRAM across 14 photos, about 1.15&nbsp;s per picture.</small></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section id="s6" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 6 · Trick four</p>
+    <h2>The guessing game: a tiny friend guesses, the giant checks</h2>
+    <p class="lede">Reading one word means carrying <span class="num">3&nbsp;billion</span> weights through the doorway — the doorway (memory bandwidth) caps plain writing at about <span class="num">172–181</span> tokens per second, while the fast math machine waits bored. So Tundra hires a <b>tiny 212&nbsp;MB friend called DFlash-2</b>. It guesses the next few words, and the giant robot <b>checks all the guesses in one trip</b> instead of writing each word separately. Checking uses the giant's own exact opinions, so the final story is word-for-word identical — just much faster: <span class="num">176.6 → 238.2</span> tokens per second. Press the buttons and watch:</p>
+    <div class="stage">
+      <div class="actor" id="robot" aria-hidden="true">
+        <svg width="72" height="72" viewBox="0 0 72 72"><rect class="body" x="14" y="18" width="44" height="36" rx="10" fill="var(--sky-soft)" stroke="var(--ink-40)"/><circle cx="28" cy="34" r="3.5" fill="var(--charcoal)"/><circle cx="44" cy="34" r="3.5" fill="var(--charcoal)"/><path d="M28 44 q8 6 16 0" fill="none" stroke="var(--charcoal)" stroke-width="2.5" stroke-linecap="round"/><path d="M36 18 V8 m0 0 l-5 5 m5 -5 l5 5" stroke="var(--ink-40)" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>
+        <div class="tag">guesser friend</div>
+      </div>
+      <div class="actor" id="brain" aria-hidden="true">
+        <svg width="96" height="96" viewBox="0 0 96 96"><path class="body" d="M30 62 q-18 -6 -10 -24 q-12 -14 6 -22 q4 -16 22 -12 q10 -12 24 -4 q18 -4 20 12 q16 4 10 20 q8 14 -8 22 q-2 18 -22 14 q-12 10 -24 0 q-16 6 -18 -6 z" fill="var(--butter-soft)" stroke="var(--ink-40)" stroke-width="2"/><circle cx="38" cy="42" r="3.5" fill="var(--charcoal)"/><circle cx="58" cy="42" r="3.5" fill="var(--charcoal)"/><path d="M42 56 q7 6 15 0" fill="none" stroke="var(--charcoal)" stroke-width="2.5" stroke-linecap="round"/></svg>
+        <div class="tag">giant robot</div>
+      </div>
+      <div class="tokstrip" id="tokstrip" aria-label="Token animation" role="img"></div>
+    </div>
+    <div class="btnrow">
+      <button class="btn" id="btnSlow" type="button">Write the slow way</button>
+      <button class="btn solid" id="btnSpec" type="button">Let the friend guess</button>
+    </div>
+    <p class="bigspeed" id="speedLine">— tokens/sec <span>(press a button)</span></p>
+    <p id="demoStatus" aria-live="polite"></p>
+    <div class="switchrow">
+      <button class="switch" id="trapSwitch" role="switch" aria-checked="false" aria-label="Picky rules (filtered sampling)"></button>
+      <span>Flip on the <b>picky rules</b> ("only pick words from my short list", i.e. <span class="num">top_k</span>/<span class="num">top_p</span>)…</span>
+    </div>
+    <div class="trap-note"><b>The sneaky trap:</b> with picky rules, checking 16 guessed branches gets messy and the fast checker <b>silently falls asleep</b> — the robot drops to about <b>41 tokens/sec</b>. A 4× speed cliff, with the same hardware and the same brain! Keep rules plain (just temperature) to stay fast. There's also a tree-guessing version, <b>PASTree-16</b>: guess 16 different paths and check them all at once — more guesses stick (3.10 → 3.43 words per step, +10.6%).</div>
+  </div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section id="s7" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 7 · The crossover</p>
+    <h2>One friend vs. sixteen friends</h2>
+    <p class="lede">Guessing helps because <b>one</b> question leaves the fast math machine bored. But when <b>16 real friends</b> ask questions at the same time, real questions already fill the machine — more guessing just makes everyone stand in line. Drag the slider and see which trick wins:</p>
+    <div class="card sliderbox">
+      <label for="friendSlider" style="font-size:14px; color:var(--muted);">How many friends are asking at once?</label>
+      <input type="range" id="friendSlider" min="1" max="16" value="1" step="1">
+      <p class="friendcount"><span id="friendN">1</span> friend<span id="friendS"></span> asking</p>
+      <div class="versus" aria-live="polite">
+        <div class="vrow" id="rowTree">
+          <span class="name">Guess-ahead, one at a time <small>PASTree-16, serial queue</small></span>
+          <div class="vtrack"><div class="vfill" id="barTree" style="width:0%"></div></div>
+          <span class="secs" id="secTree">—</span>
+        </div>
+        <div class="vrow" id="rowBatch">
+          <span class="name">Serve everyone together <small>parallel batching + fast prefill</small></span>
+          <div class="vtrack"><div class="vfill" id="barBatch" style="width:0%"></div></div>
+          <span class="secs" id="secBatch">—</span>
+        </div>
+      </div>
+      <p id="winnerLine"></p>
+    </div>
+    <p class="note" style="margin-top:12px;">Measured on one RTX 3090: each friend shares a ~4,364-token story intro, adds ~265 new tokens, and wants 192 words back. With <b>4</b> friends, guessing wins (<span class="num">4.62 s</span> vs <span class="num">5.62 s</span>). By <b>8</b>, serving-together wins (<span class="num">7.08 s</span> vs <span class="num">9.16 s</span>, and first-word wait drops from <span class="num">7.88 s</span> to <span class="num">2.09 s</span>). At <b>16</b>, batching is 1.83× faster overall and <b>3.9×</b> faster to the first word (<span class="num">16.65 s → 4.27 s</span>), with 306 tokens/sec in total. So Tundra turns guessing <em>off</em> whenever more than one request runs — different trick for a different-size playdate. (The bars between the measured points are drawn approximately.)</p>
+  </div>
+</section>
+
+<!-- ============ 8 ============ -->
+<section id="s8" class="reveal">
+  <div class="wrap">
+    <p class="kicker">Chapter 8 · Grown-up house rules</p>
+    <h2>Two chefs need two drawers — and no notes in the basement</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3>One drawer per chef</h3>
+        <p class="lede" style="font-size:15px;">When two robot kitchens share a computer without splitting up the CPU cores, they bump elbows in the same drawers. Giving each robot its own cores lifted one worker from <b>145 → 263 tokens/sec</b> (+81%) and waiting time collapsed from <b>2,743&nbsp;ms → 1.4&nbsp;ms</b>. Same robots, same kitchen — just tidy drawers.</p>
+      </div>
+      <div class="card">
+        <h3>Park chats on the desk, never in the basement</h3>
+        <p class="lede" style="font-size:15px;">When friends take turns chatting, old-school engines either re-read the whole story (slow) or shove it into the basement disk (wear and slowdowns). Tundra parks chats in <b>fast pinned desk memory</b> instead: a 4,648-token chat parks in <b>60.4&nbsp;ms</b> and comes back in <b>19.3&nbsp;ms</b>, and the next answer starts in <b>0.215&nbsp;s instead of 0.909&nbsp;s</b> — 4.2× quicker, zero disk writes.</p>
+      </div>
+    </div>
+
+    <h2 style="margin-top:56px;" id="recap-h">The four rules, on one sticky note</h2>
+    <div class="rules">
+      <div class="rule"><span class="n">Rule 1</span><h3>Fold small, feed the fast machine directly</h3><p>Don't unfold the answers on the way to the math — FROST boxes read their legend right at the INT8 Tensor Core bench.</p><span class="up">no unpacking detour · ≤64 registers · no spills</span></div>
+      <div class="rule"><span class="n">Rule 2</span><h3>Spend bits where mistakes travel</h3><p>The 'down' answer goes into the shared notebook everyone reads later — give it extra care, keep the rest tiny.</p><span class="up">FROST3.5 · 4.04 bpw · 35% fewer flips</span></div>
+      <div class="rule"><span class="n">Rule 3</span><h3>Put each thing near the hand that reaches for it</h3><p>Helpers pinned in the backpack; the dictionary on the desk (RAM); pictures with the other brain (CPU); nothing in the basement.</p><span class="up">262K tokens fits in 24 GB · 512 MB pillow kept</span></div>
+      <div class="rule"><span class="n">Rule 4</span><h3>Guess when the room is empty; share when it's full</h3><p>A tiny friend's guesses fill the bored math machine for one user; with many users, batching wins by itself.</p><span class="up">176.6→238.2 tok/s solo · 16 friends: 10.04 s vs 18.38 s</span></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Every number above comes from the Tundra v0.3.0 notes about Ampere GPUs (RTX 3090, <span class="num">sm_86</span>) running Qwen4-35B-A3B and Muse-Glimmer-1.5-30B. Drawn for small humans — and the grown-ups who explain things to them.</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+  "use strict";
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- reveal on scroll ---------- */
+  var revs = document.querySelectorAll(".reveal");
+  if ("IntersectionObserver" in window && !reduceMotion) {
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      });
+    }, {threshold:.12});
+    revs.forEach(function(r){ io.observe(r); });
+  } else {
+    revs.forEach(function(r){ r.classList.add("in"); });
+  }
+
+  /* ---------- ch2 pipeline toggle ---------- */
+  var btnOld = document.getElementById("btnOld"),
+      btnNew = document.getElementById("btnNew"),
+      pipeOld = document.getElementById("pipeOld"),
+      pipeNew = document.getElementById("pipeNew"),
+      pipeCap = document.getElementById("pipeCaption");
+  function pipe(which){
+    var old = which === "old";
+    pipeOld.hidden = !old; pipeNew.hidden = old;
+    btnOld.classList.toggle("on", old); btnNew.classList.toggle("on", !old);
+    pipeCap.textContent = old
+      ? "The old way pays three penalties every time: extra desk clutter (registers), bigger piles before math, and the fast INT8 pipeline unused."
+      : "FROST decodes the compact codebook straight in on-chip shared memory and feeds Ampere's K32 INT8 Tensor Cores. During long reads, one 16-row tile reuses the same decoded box twice — decoding overhead paid only once.";
+  }
+  btnOld.addEventListener("click", function(){ pipe("old"); });
+  btnNew.addEventListener("click", function(){ pipe("new"); });
+
+  /* ---------- ch3 FROST box viewer ---------- */
+  var frostBtns = document.querySelectorAll("[data-frost]");
+  var bytebar = document.getElementById("bytebar"),
+      frostLine = document.getElementById("frostLine"),
+      frostNote = document.getElementById("frostNote"),
+      ffnrow = document.getElementById("ffnrow");
+  var FROST = {
+    f3: { segs:[[2,"2 B"],[10,"10 B"],[48,"48 B"]],
+          line:"<b>FROST3</b> — 60 bytes for 128 answers = <b>3.75 bits</b> each (GGUF type 160)",
+          note:"48 of the bytes are the folded answers (3-bit codebook index), 10 bytes point to the right row of the learned legend, and 2 bytes are the scale sticker — its sign bit flips between legend bank 0 and bank 1. Smallest, but the most flips of the FROST family." },
+    f4: { segs:[[2,"2 B"],[8,"8 B"],[64,"64 B"]],
+          line:"<b>FROST4</b> — 74 bytes for 128 answers = <b>4.625 bits</b> each (GGUF type 161)",
+          note:"Answers here get a full signed 4 bits each, so this is the most faithful box — fewest confident flips (94) and it even holds to zero flips at 90%+ confidence on the held-out test. Cost: the biggest backpack bill." },
+    f35:{ segs:[[36,"gate+up · FROST3 3.75 bpw"],[38,"down · FROST4 4.625 bpw"]],
+          line:"<b>FROST3.5</b> — mixed boxes inside each helper, about <b>4.04 bits</b> on average",
+          note:"gate and up answers stay inside the helper's own room, so they're packed tight (FROST3). The down projection adds its answer straight into the model's shared notebook (the residual stream), where a mistake travels to every later layer — so only that part gets FROST4. +0.875 bits there ≈ 0.29 bits average cost, and disproportionately less damage." }
+  };
+  function setFrost(key){
+    var d = FROST[key];
+    var total = d.segs.reduce(function(a,s){ return a + s[0]; }, 0);
+    bytebar.innerHTML = "";
+    d.segs.forEach(function(s, i){
+      var div = document.createElement("div");
+      if (key === "f35") { div.style.background = (i === 0 ? "var(--sage)" : "var(--butter)"); }
+      else { div.className = ["seg-scale","seg-legend","seg-codes"][i]; }
+      div.style.width = (s[0] / total * 100) + "%";
+      div.textContent = s[1];
+      bytebar.appendChild(div);
+      if (div.offsetWidth < 40) div.textContent = "";
+    });
+    frostLine.innerHTML = d.line;
+    frostNote.textContent = d.note;
+    ffnrow.hidden = key !== "f35";
+    frostBtns.forEach(function(b){ b.classList.toggle("on", b.dataset.frost === key); });
+  }
+  frostBtns.forEach(function(b){ b.addEventListener("click", function(){ setFrost(b.dataset.frost); }); });
+  setFrost("f3");
+
+  /* ---------- ch4 chart bars ---------- */
+  var chartDone = false;
+  function growChart(){
+    if (chartDone) return; chartDone = true;
+    document.querySelectorAll("#chart .crow").forEach(function(row){
+      var w = +row.getAttribute("data-w");
+      row.querySelector(".fillbar").style.width = (w / 305 * 100) + "%";
+    });
+  }
+  var chartEl = document.getElementById("chart");
+  if ("IntersectionObserver" in window) {
+    var cio = new IntersectionObserver(function(es){
+      es.forEach(function(e){ if (e.isIntersecting){ growChart(); cio.disconnect(); } });
+    }, {threshold:.3});
+    cio.observe(chartEl);
+  } else { growChart(); }
+
+  /* ---------- ch5 VRAM meter ---------- */
+  var CEIL = 24122, FLOOR = 512;
+  var VRAM = {
+    f3:  { peak:22377, free:1745, title:"FROST3 pack: comfy",
+           note:"A 17.18 GB FROST3 shard leaves ~1,745 MB of pillow even with the whole 262,144-token memory on the card (22,377 MB peak). It can even hold 229,376 tokens at big FP16 memories." },
+    f35: { peak:23553, free:569, title:"FROST3.5 pack: snug but safe",
+           note:"An 18.28 GB shard + the full 262,144-token memory peaks at 23,553 MB — about 569 MB of pillow left. After reading a 261,888-token story it still writes at 189.6 tok/s (224–238 tok/s on shorter chats)." },
+    f4:  { naive:{peak:24285, free:304}, fixed:{peak:23366, free:756}, title:"FROST4 pack: the tight squeeze",
+           note:"" }
+  };
+  var vramButtons = document.querySelectorAll("[data-vram]"),
+      meter = document.getElementById("meter"),
+      meterFill = document.getElementById("meterFill"),
+      vramStatus = document.getElementById("vramStatus"),
+      vramTitle = document.getElementById("vramTitle"),
+      vramNote = document.getElementById("vramNote"),
+      fixRow = document.getElementById("fixrow"),
+      btnFix = document.getElementById("btnFix");
+  var curVram = "f3", f4Fixed = true;
+  function setVram(key){
+    curVram = key;
+    vramButtons.forEach(function(b){ b.classList.toggle("on", b.dataset.vram === key); });
+    var d = VRAM[key], over = false, free, status;
+    if (key === "f4") {
+      fixRow.hidden = false;
+      var pick = f4Fixed ? d.fixed : d.naive;
+      free = pick.free;
+      if (!f4Fixed) {
+        over = true;
+        status = "✗ only ~304 MB free — below the 512 MB pillow";
+        vramTitle.textContent = "FROST4 pack: everything jammed in";
+        vramNote.textContent = "Cramming the 20.46 GB shard plus 131,072 tokens of memory straight onto the card peaks at 24,285 MB — past the safety line. A sudden stretch would crash the robot.";
+      } else {
+        status = "✓ ~756 MB free — pillow kept, full 262K window!";
+        vramTitle.textContent = "FROST4 pack: helpers pinned, old memories on the desk";
+        vramNote.textContent = "Instead of kicking helpers out of the backpack (which would slow every word), keep all 10,240 experts pinned on the GPU and slide only old memory pages to 2.58 GB of pinned desk RAM (a ~990 MB hot window stays on the card). Result: the full 262,144-token window, ~756 MB free, still 195.6–226.8 tok/s. During giant first-reads it can even borrow helper space temporarily, then put everything back.";
+      }
+    } else {
+      fixRow.hidden = true;
+      free = d.free;
+      status = "✓ " + d.peak.toLocaleString("en-US") + " MB used, ~" + d.free.toLocaleString("en-US") + " MB free";
+      vramTitle.textContent = d.title;
+      vramNote.textContent = d.note;
+    }
+    var peak = key === "f4" ? (f4Fixed ? d.fixed.peak : d.naive.peak) : d.peak;
+    meter.classList.toggle("over", over);
+    meterFill.style.height = Math.min(100, peak / CEIL * 100) + "%";
+    vramStatus.textContent = status;
+    btnFix.classList.toggle("on", f4Fixed);
+  }
+  vramButtons.forEach(function(b){ b.addEventListener("click", function(){ setVram(b.dataset.vram); }); });
+  btnFix.addEventListener("click", function(){ f4Fixed = !f4Fixed; if (curVram === "f4") setVram("f4"); });
+  setVram("f3");
+
+  /* ---------- ch6 speculation demo ---------- */
+  var tokens = ["the","cat","sat","down"];
+  var tokstrip = document.getElementById("tokstrip"),
+      robotEl = document.getElementById("robot"),
+      brainEl = document.getElementById("brain"),
+      speedLine = document.getElementById("speedLine"),
+      demoStatus = document.getElementById("demoStatus"),
+      trapSwitch = document.getElementById("trapSwitch"),
+      btnSlow = document.getElementById("btnSlow"),
+      btnSpec = document.getElementById("btnSpec");
+  var timer = [], trapOn = false, demoRun = 0;
+  function clearDemo(){
+    timer.forEach(clearTimeout); timer = []; demoRun++;
+    tokstrip.innerHTML = "";
+    brainEl.classList.remove("pulse"); robotEl.classList.remove("pulse");
+  }
+  function myTimeout(fn, ms){ var id = demoRun; timer.push(setTimeout(function(){ if (id === demoRun) fn(); }, ms)); }
+  function speed(v, unit){ speedLine.innerHTML = (v === null ? "—" : v) + " tokens/sec <span>" + (unit || "") + "</span>"; }
+  function pulse(el){ el.classList.add("pulse"); timer.push(setTimeout(function(){ el.classList.remove("pulse"); }, 420)); }
+  function addTok(word, cls){
+    var t = document.createElement("span");
+    t.className = "tok" + (cls ? " " + cls : "");
+    t.textContent = word;
+    tokstrip.appendChild(t);
+  }
+
+  function runSlow(){
+    clearDemo();
+    speed(reduceMotion ? 176.6 : null);
+    demoStatus.textContent = "Four trips through the doorway — one word each. The doorway is the bottleneck; the math machine waits.";
+    if (reduceMotion) { tokens.forEach(function(w){ addTok(w, "slow"); }); speed(176.6, "the plain way"); return; }
+    tokens.forEach(function(w, i){
+      myTimeout(function(){ pulse(brainEl); }, i * 640);
+      myTimeout(function(){ addTok(w, "slow"); speed((176.6).toFixed(1), "the plain way"); }, i * 640 + 260);
+    });
+  }
+
+  function runSpec(){
+    clearDemo();
+    if (trapOn) {
+      tokens.forEach(function(w){ addTok(w, "ghost"); });
+      speed("≈41", "the checker fell asleep — a 4× cliff!");
+      demoStatus.textContent = "Picky rules (top_k / top_p) break the fast in-graph checker: no guessing, serial mode, ~41 tok/s. Same hardware, same brain — one setting away.";
+      return;
+    }
+    speed(reduceMotion ? 238.2 : null);
+    demoStatus.textContent = "The tiny friend guesses four words… the giant robot checks them ALL in one trip. Same exact story, much faster.";
+    if (reduceMotion) {
+      tokens.forEach(function(w){ addTok(w); });
+      speed(238.2, "with the guesser friend");
+      return;
+    }
+    myTimeout(function(){ pulse(robotEl); tokens.forEach(function(w,i){ myTimeout(function(){ addTok(w,"ghost"); }, 120*i); }); }, 80);
+    myTimeout(function(){
+      pulse(brainEl);
+      var ghosts = tokstrip.querySelectorAll(".tok.ghost");
+      ghosts.forEach(function(g, i){ myTimeout(function(){ g.classList.remove("ghost"); }, 130*i); });
+      speed(238.2, "with the guesser friend");
+    }, 80 + tokens.length*120 + 340);
+  }
+
+  btnSlow.addEventListener("click", runSlow);
+  btnSpec.addEventListener("click", runSpec);
+  trapSwitch.addEventListener("click", function(){
+    trapOn = !trapOn;
+    trapSwitch.setAttribute("aria-checked", trapOn ? "true" : "false");
+    if (trapOn) { runSpec(); }
+    else { demoStatus.textContent = "Rules are plain again (just temperature). The fast checker wakes up — press “Let the friend guess”."; speed(null, "ready"); }
+  });
+
+  /* ---------- ch7 crossover slider ---------- */
+  var slider = document.getElementById("friendSlider"),
+      fN = document.getElementById("friendN"),
+      fS = document.getElementById("friendS"),
+      barTree = document.getElementById("barTree"),
+      barBatch = document.getElementById("barBatch"),
+      secTree = document.getElementById("secTree"),
+      secBatch = document.getElementById("secBatch"),
+      rowTree = document.getElementById("rowTree"),
+      rowBatch = document.getElementById("rowBatch"),
+      winnerLine = document.getElementById("winnerLine");
+  var treeA  = [[1,1.16],[4,4.62],[8,9.16],[16,18.38]];
+  var batchA = [[1,5.30],[4,5.62],[8,7.10],[16,10.04]];
+  var ttftTree  = [[1,0.90],[4,3.59],[8,7.88],[16,16.65]];
+  var ttftBatch = [[1,0.95],[4,1.06],[8,2.11],[16,4.27]];
+  function piecewise(anchors, n){
+    if (n <= anchors[0][0]) return anchors[0][1];
+    for (var i = 1; i < anchors.length; i++){
+      var a = anchors[i-1], b = anchors[i];
+      if (n <= b[0]) return a[1] + (b[1]-a[1]) * (n-a[0]) / (b[0]-a[0]);
+    }
+    return anchors[anchors.length-1][1];
+  }
+  function setCrossover(n){
+    fN.textContent = n;
+    fS.textContent = n > 1 ? "s" : "";
+    var t = piecewise(treeA, n), b = piecewise(batchA, n);
+    var max = 18.38;
+    barTree.style.width = (t / max * 100) + "%";
+    barBatch.style.width = (b / max * 100) + "%";
+    secTree.textContent = t.toFixed(2) + " s";
+    secBatch.textContent = b.toFixed(2) + " s";
+    rowTree.classList.toggle("win", t <= b);
+    rowBatch.classList.toggle("win", b < t);
+    var ttT = piecewise(ttftTree, n), ttB = piecewise(ttftBatch, n);
+    if (t <= b) {
+      winnerLine.innerHTML = "<b>Guess-ahead wins.</b> With a small crowd, the bored math machine has room for the tiny friend's guesses (first word after ~" + ttT.toFixed(2) + " s). The real measured crossover sits between 4 and 8 friends.";
+    } else {
+      winnerLine.innerHTML = "<b>Serving together wins.</b> Real questions already fill the machine — guessing would just make friends queue. First word after ~" + ttB.toFixed(2) + " s instead of ~" + ttT.toFixed(2) + " s.";
+    }
+  }
+  slider.addEventListener("input", function(){ setCrossover(+slider.value); });
+  setCrossover(+slider.value);
+})();
+</script>
+</body>
+</html>

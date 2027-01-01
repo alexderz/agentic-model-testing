@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tundra SM86: How 35B MoE Inference Runs Past 220 tok/s on One RTX 3090</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230c1724'/%3E%3Cpath d='M7 10h18v3.5h-7V24h-4V13.5H7z' fill='%2338bdf8'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header" id="siteHeader">
+    <div class="header-inner">
+      <a class="brand" href="#top">Tundra SM86</a>
+      <nav class="site-nav" aria-label="Canvas chapters">
+        <a href="#silicon">Silicon</a>
+        <a href="#frost">FROST</a>
+        <a href="#fidelity">Fidelity</a>
+        <a href="#memory">Memory</a>
+        <a href="#speculation">Speculation</a>
+        <a href="#batching">Batching</a>
+        <a href="#host">Host</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero: Centered monumental headline + wide interactive living stage -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Run 35B models past 220 tokens per second on one 24 GB card</h1>
+        <p class="hero-sub">How Tundra couples bit-packed FROST codebooks, pinned-RAM tiers, tree speculation, and paged batching to unlock Ampere silicon.</p>
+        <div class="hero-actions">
+          <a class="cta-primary" href="#silicon">Walk through the stack</a>
+        </div>
+      </div>
+
+      <div class="stage-frame hero-stage" aria-label="Animated overview of the four coupled Ampere GPU constraints">
+        <canvas id="heroCanvas" class="anim-canvas" role="img" aria-label="Live signal flow across GDDR6X memory, 82 Streaming Multiprocessors, 24 GB VRAM with pinned host RAM, and batched or speculative token output"></canvas>
+        <div class="stage-toolbar hero-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Focus hardware constraint">
+            <button type="button" class="seg-btn is-active" data-hero-focus="all" aria-checked="true" role="radio">Full stack</button>
+            <button type="button" class="seg-btn" data-hero-focus="cores" aria-checked="false" role="radio">INT8 cores</button>
+            <button type="button" class="seg-btn" data-hero-focus="vram" aria-checked="false" role="radio">24 GB budget</button>
+            <button type="button" class="seg-btn" data-hero-focus="spec" aria-checked="false" role="radio">Speculation</button>
+          </div>
+          <p class="stage-readout" id="heroReadout">Qwen4-35B-A3B (10,240 experts, ~3B active) · 262,144-token context · RTX 3090 sm_86</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 1: Silicon Mismatch -->
+    <section class="chapter" id="silicon" aria-labelledby="silicon-title">
+      <div class="chapter-header">
+        <h2 id="silicon-title">Feed Ampere Tensor Cores without the FP16 detour</h2>
+        <p>An RTX 3090 offers 82 Streaming Multiprocessors, 936 GB/s of GDDR6X bandwidth, native K32 INT8 Tensor Cores, and 65,536 registers per multiprocessor. Traditional 4-bit GGUF kernels unpack weights into FP16 registers before math, exceeding 64 registers per thread and spilling into slow local memory.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Kernel pipeline view">
+            <button type="button" class="seg-btn is-active" data-silicon-mode="compare" aria-checked="true" role="radio">Side by side</button>
+            <button type="button" class="seg-btn" data-silicon-mode="gguf" aria-checked="false" role="radio">Traditional GGUF</button>
+            <button type="button" class="seg-btn" data-silicon-mode="frost" aria-checked="false" role="radio">Tundra FROST</button>
+          </div>
+          <div class="toolbar-right">
+            <label class="toggle-control">
+              <input type="checkbox" id="siliconPrefillToggle" checked>
+              <span>Show 16-row prefill tile reuse (2×)</span>
+            </label>
+            <button type="button" class="inline-action" id="siliconPlayBtn" aria-pressed="false">Pause</button>
+          </div>
+        </div>
+        <canvas id="siliconCanvas" class="anim-canvas" role="img" aria-label="Animated comparison between traditional GGUF FP16 register unpacking with spills and Tundra FROST shared-memory decoding into K32 INT8 Tensor Cores"></canvas>
+        <p class="stage-caption" id="siliconCaption">Tundra v0.3.0 decodes compact codebook tables in on-chip shared memory, feeds K32 INT8 Tensor Cores directly, and stays at or below 64 registers per thread with zero local-memory spills.</p>
+      </div>
+
+      <div class="two-col-notes">
+        <div class="note-block">
+          <h3>Why unpack-to-FP16 stalls Ampere</h3>
+          <p>Inflating low-bit weights into FP16 inside registers consumes extra instructions on every inner tile, shrinks weight reuse across prompt rows, and leaves the higher-throughput native INT8 Tensor Core pipeline unused.</p>
+        </div>
+        <div class="note-block">
+          <h3>Two distinct weight populations</h3>
+          <p>In Qwen4-35B-A3B, shared dense layers (attention, norms, embeddings, output head) run on every token and stay at Q8_0 precision. The 10,240 routed experts (40 layers × 256 experts) dominate memory and pack into FROST.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 2: FROST Block Anatomy & Asymmetric Packing -->
+    <section class="chapter chapter-tinted" id="frost" aria-labelledby="frost-title">
+      <div class="chapter-header">
+        <h2 id="frost-title">Pack 128 weights to match exact hardware lanes</h2>
+        <p>Every FROST routed-expert block stores 128 weights split into 16 groups of 8. A single 2-byte FP16 scale carries a dual-purpose sign bit that selects between two learned codebook banks stored in GGUF metadata under tundra.frost.*.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="FROST tensor format">
+            <button type="button" class="seg-btn is-active" data-frost-type="frost3" aria-checked="true" role="radio">FROST3 (3.75 bpw)</button>
+            <button type="button" class="seg-btn" data-frost-type="frost4" aria-checked="false" role="radio">FROST4 (4.625 bpw)</button>
+            <button type="button" class="seg-btn" data-frost-type="frost35" aria-checked="false" role="radio">FROST3.5 (~4.04 bpw)</button>
+          </div>
+          <div class="toolbar-right">
+            <div class="segmented" role="radiogroup" aria-label="FP16 scale sign bit bank selector">
+              <button type="button" class="seg-btn is-active" data-frost-bank="0" aria-checked="true" role="radio">Sign + (Bank 0)</button>
+              <button type="button" class="seg-btn" data-frost-bank="1" aria-checked="false" role="radio">Sign - (Bank 1)</button>
+            </div>
+          </div>
+        </div>
+        <canvas id="frostCanvas" class="anim-canvas" role="img" aria-label="Animated byte-level anatomy of a 128-weight FROST block and codebook bank lookup path"></canvas>
+        <p class="stage-caption" id="frostCaption">GGUF type 160 (FROST3): 2 B FP16 scale + 10 B group table indices (16 × 5-bit) + 48 B weight lookups (128 × 3-bit) = 60 bytes per 128 weights.</p>
+      </div>
+
+      <div class="substage-split">
+        <div class="substage-copy">
+          <h3>Why asymmetric projection packing recovers accuracy cheaply</h3>
+          <p>Inside each expert feed-forward block, quantization errors in the gate and up projections remain contained inside the nonlinear activation. The down projection adds directly back into the model's residual stream, where noise propagates through all 40 downstream layers.</p>
+          <p>FROST3.5 puts FROST3 (3.75 bpw) on gate and up, and spends +0.875 bpw exclusively on down with FROST4 (4.625 bpw), costing only ~0.29 bpw on average.</p>
+          <div class="segmented segmented-inline" role="radiogroup" aria-label="Expert packing comparison">
+            <button type="button" class="seg-btn is-active" data-ffn-mode="frost35" aria-checked="true" role="radio">FROST3.5 asymmetric</button>
+            <button type="button" class="seg-btn" data-ffn-mode="sym3" aria-checked="false" role="radio">Uniform 3-bit</button>
+          </div>
+        </div>
+        <div class="stage-frame stage-compact">
+          <canvas id="residualCanvas" class="anim-canvas" role="img" aria-label="Animated signal flow through gate, up, nonlinear activation, down projection, and the 40-layer residual stream"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 3: Fidelity vs Bit Budget (Worked Example 1) -->
+    <section class="chapter" id="fidelity" aria-labelledby="fidelity-title">
+      <div class="chapter-header">
+        <h2 id="fidelity-title">Cut confident token flips with learned codebooks</h2>
+        <p>Bit-width alone hides tail failures. Tundra evaluates Qwen4-35B-A3B via full-vocabulary teacher-forced comparisons against a BF16 reference across 24,249 main positions (48 prompts) and 7,738 held-out positions (32 prompts).</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Evaluation split">
+            <button type="button" class="seg-btn is-active" data-fid-split="main" aria-checked="true" role="radio">Main (24,249 pos)</button>
+            <button type="button" class="seg-btn" data-fid-split="holdout" aria-checked="false" role="radio">Holdout (7,738 pos)</button>
+          </div>
+          <div class="segmented" role="radiogroup" aria-label="Fidelity metric">
+            <button type="button" class="seg-btn is-active" data-fid-metric="flips" aria-checked="true" role="radio">1-nat flips</button>
+            <button type="button" class="seg-btn" data-fid-metric="cvar" aria-checked="false" role="radio">CVaR 1% tail</button>
+            <button type="button" class="seg-btn" data-fid-metric="size" aria-checked="false" role="radio">Shard size vs flips</button>
+          </div>
+        </div>
+        <canvas id="fidelityCanvas" class="anim-canvas" role="img" aria-label="Animated fidelity benchmark comparing FROST4, UD-IQ4_XS, FROST3.5, FROST3, IQ3_S, and IQ3_XXS against BF16"></canvas>
+        <p class="stage-caption" id="fidelityCaption">Click or hover any bar to inspect full metrics. FROST4 cuts confident 1-nat flips by 25% versus UD-IQ4_XS (94 vs 125 main; 17 vs 22 holdout; zero flips at p >= 0.90 on holdout).</p>
+      </div>
+
+      <div class="two-col-notes">
+        <div class="note-block">
+          <h3>What a 1-nat confident flip exposes</h3>
+          <p>A 1-nat strong disagreement counts every position where a quantized model flips the top token even though the BF16 reference favored its winner over the runner-up by at least e (2.718×), alongside flips where BF16 was at least 90% confident.</p>
+        </div>
+        <div class="note-block">
+          <h3>Why FROST3.5 hits the 24 GB sweet spot</h3>
+          <p>FROST3.5 cuts confident flips by 35% versus IQ3_S (162 vs 248) and 47% versus IQ3_XXS (162 vs 305), while shrinking the main shard by 0.83 GB below UD-IQ4_XS (18.28 GB vs 19.11 GB) to unlock 262K all-VRAM context.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 4: 24 GB VRAM Packing & Pinned-RAM Hierarchy (Worked Example 2) -->
+    <section class="chapter chapter-tinted" id="memory" aria-labelledby="memory-title">
+      <div class="chapter-header">
+        <h2 id="memory-title">Place every gigabyte on the memory tier it deserves</h2>
+        <p>An RTX 3090 provides 24,122 MB of usable GDDR6X out of 24,576 MB physical memory, and safe serving requires at least 512 MB free headroom. Tundra keeps all 10,240 experts on GPU while pinning N-gram tables, vision, and overflow KV in host RAM with zero SSD spill.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="24 GB VRAM packing profile">
+            <button type="button" class="seg-btn" data-vram-profile="frost3" aria-checked="false" role="radio">FROST3 · 262K</button>
+            <button type="button" class="seg-btn is-active" data-vram-profile="frost35" aria-checked="true" role="radio">FROST3.5 · 262K</button>
+            <button type="button" class="seg-btn" data-vram-profile="frost4_naive" aria-checked="false" role="radio">FROST4 · Naive 131K</button>
+            <button type="button" class="seg-btn" data-vram-profile="frost4_stream" aria-checked="false" role="radio">FROST4 · Streamed 262K</button>
+          </div>
+        </div>
+        <canvas id="vramCanvas" class="anim-canvas" role="img" aria-label="Animated 24 GB GDDR6X VRAM packing bar, pinned host RAM tier, CPU vision tier, and zero-SSD boundary"></canvas>
+        <p class="stage-caption" id="vramCaption">FROST3.5 fits the full 262,144-token INT8 KV cache on GPU at 23,553 MB peak (569 MB free headroom) and decodes at 189.6 tok/s after 261,888 tokens.</p>
+      </div>
+
+      <div class="substage-split">
+        <div class="substage-copy">
+          <h3>Park and restore conversations in milliseconds without touching SSD</h3>
+          <p>When conversations alternate on one card, Tundra's --kv-archive-gb allocates a slab in cudaHostAlloc pinned host RAM instead of spilling to flash storage. Restoring a 4,648-token state (55.0 MB INT8 KV) takes 19.3 ms total: a 2.50 ms PCIe DMA transfer plus an 8.5 ms DFlash-2 draft rebuild.</p>
+          <p>Follow-up time to first token drops from 0.909 s cold to 0.215 s (4.2× faster) while sustaining 265.6 tok/s decode with zero disk writes.</p>
+          <button type="button" class="cta-primary" id="archiveTriggerBtn">Replay park and restore</button>
+        </div>
+        <div class="stage-frame stage-compact">
+          <canvas id="archiveCanvas" class="anim-canvas" role="img" aria-label="Animated millisecond timeline of parking 55 MB KV cache in 60.4 ms and restoring it over PCIe DMA in 19.3 ms"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 5: Speculative Verification & The Sampling Trap -->
+    <section class="chapter" id="speculation" aria-labelledby="spec-title">
+      <div class="chapter-header">
+        <h2 id="spec-title">Turn idle Tensor Cores into lossless speed</h2>
+        <p>Single-user decode streams ~3 billion active weights from GDDR6X per token, capping plain speed around 172 to 181 tok/s while Tensor Cores sit idle. Speculative verification checks multiple drafted tokens in one batched weight read, staying bit-for-bit identical at T = 0.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Speculative decoding topic">
+            <button type="button" class="seg-btn is-active" data-spec-tab="tree" aria-checked="true" role="radio">DFlash-2 and PASTree-16</button>
+            <button type="button" class="seg-btn" data-spec-tab="trap" aria-checked="false" role="radio">The 4× sampling trap</button>
+          </div>
+          <div class="toolbar-right" id="specSubControls">
+            <div class="segmented" role="radiogroup" aria-label="Drafting method" id="specMethodGroup">
+              <button type="button" class="seg-btn" data-spec-method="plain" aria-checked="false" role="radio">Plain</button>
+              <button type="button" class="seg-btn" data-spec-method="dflash" aria-checked="false" role="radio">DFlash-2 linear</button>
+              <button type="button" class="seg-btn is-active" data-spec-method="pastree" aria-checked="true" role="radio">PASTree-16 tree</button>
+            </div>
+            <div class="segmented is-hidden" role="radiogroup" aria-label="Sampling filter state" id="specTrapGroup">
+              <button type="button" class="seg-btn is-active" data-trap-mode="graph" aria-checked="true" role="radio">Pure temp (top_p = 1.0)</button>
+              <button type="button" class="seg-btn" data-trap-mode="serial" aria-checked="false" role="radio">Filtered (top_p = 0.95)</button>
+            </div>
+          </div>
+        </div>
+        <canvas id="specCanvas" class="anim-canvas" role="img" aria-label="Animated speculative tree verification and GPU Gumbel-max CUDA graph versus serial fallback"></canvas>
+        <p class="stage-caption" id="specCaption">PASTree-16 expands draft tokens into a 16-node probability tree verified in one target pass, lifting mean accepted tokens from tau = 3.10 to 3.43 (+10.6% greedy, +39.6% post-23K prefill).</p>
+      </div>
+
+      <div class="two-col-notes">
+        <div class="note-block">
+          <h3>Lossless verification on Qwen4-35B-A3B</h3>
+          <p>The 212 MB DFlash-2 drafter lifts FROST3.5 from 176.6 tok/s plain to 238.2 tok/s (230.4 tok/s at T = 0.8), and FROST4 from 172.3 to 186.6 (T = 0) and 207.5 tok/s (T = 0.8). Greedy output stayed bit-identical across all 36 prompt pairs (1,920 tokens).</p>
+        </div>
+        <div class="note-block">
+          <h3>Why top_k, top_p, or min_p trigger a 4× cliff</h3>
+          <p>Greedy and pure-temperature sampling (top_k = 0, top_p = 1.0, min_p = 0.0) run a fused GPU Gumbel-max sampler inside the CUDA graph (~157 to 167 tok/s). Adding truncation filters breaks that path on the sm_86 Glimmer runner and drops to serial mode (tau = 1, ~41 tok/s).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 6: Concurrency Crossover (Worked Example 3) -->
+    <section class="chapter chapter-tinted" id="batching" aria-labelledby="batch-title">
+      <div class="chapter-header">
+        <h2 id="batch-title">Switch from tree speculation to paged batching at scale</h2>
+        <p>Speculation invents draft work for one user. When 8 to 16 real requests wake together with a ~4.36K shared prefix, ~265 delta tokens, and 192 output tokens each, real tokens fill the Tensor Cores and paged Q8 KV continuous batching overtakes single-slot trees.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Concurrent request count">
+            <button type="button" class="seg-btn" data-batch-n="4" aria-checked="false" role="radio">N = 4 requests</button>
+            <button type="button" class="seg-btn" data-batch-n="8" aria-checked="false" role="radio">N = 8 requests</button>
+            <button type="button" class="seg-btn is-active" data-batch-n="16" aria-checked="true" role="radio">N = 16 requests</button>
+          </div>
+          <div class="toolbar-right">
+            <label class="toggle-control">
+              <input type="checkbox" id="fastPrefillToggle" checked>
+              <span>Enable --fast-prefill (~6.0 GB workspace)</span>
+            </label>
+          </div>
+        </div>
+        <canvas id="batchCanvas" class="anim-canvas" role="img" aria-label="Animated head-to-head race between single-slot PASTree-16 queueing and paged continuous batching with VRAM workspace meter"></canvas>
+        <p class="stage-caption" id="batchCaption">At N = 16, p16 with --fast-prefill cuts wall time 1.83× (18.38 s to 10.04 s), cuts p95 TTFT 3.9× (16.65 s to 4.27 s), and hits 306.1 aggregate tok/s with 1,322 MB free VRAM.</p>
+      </div>
+
+      <div class="table-wrap" role="region" aria-label="Measured concurrency crossover results on RTX 3090">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Mode (--parallel / --fast-prefill)</th>
+              <th scope="col" class="num">Min free VRAM</th>
+              <th scope="col" class="num">N = 4 wall / p95 / tok/s</th>
+              <th scope="col" class="num">N = 8 wall / p95 / tok/s</th>
+              <th scope="col" class="num">N = 16 wall / p95 / tok/s</th>
+              <th scope="col" class="num">Delta prefill</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>p1 (PASTree-16, fast-prefill off)</td>
+              <td class="num"><span class="status-cell status-ok">5,260 MB</span></td>
+              <td class="num is-winner">4.62 s / 3.59 s / 166.3</td>
+              <td class="num">9.16 s / 7.88 s / 167.7</td>
+              <td class="num">18.38 s / 16.65 s / 167.2</td>
+              <td class="num">1,381 tok/s</td>
+            </tr>
+            <tr>
+              <td>p8 (fast-prefill on)</td>
+              <td class="num"><span class="status-cell status-ok">1,328 MB</span></td>
+              <td class="num">5.61 s / 1.05 s / 137.0</td>
+              <td class="num is-winner">7.08 s / 2.09 s / 216.8</td>
+              <td class="num">13.89 s / 8.88 s / 221.1</td>
+              <td class="num">2,601 tok/s</td>
+            </tr>
+            <tr>
+              <td>p16 (fast-prefill off)</td>
+              <td class="num"><span class="status-cell status-ok">7,334 MB</span></td>
+              <td class="num">6.15 s / 1.59 s / 124.9</td>
+              <td class="num">8.17 s / 3.18 s / 188.0</td>
+              <td class="num">12.17 s / 6.40 s / 252.5</td>
+              <td class="num">1,551 tok/s</td>
+            </tr>
+            <tr class="row-highlight">
+              <td>p16 (fast-prefill on)</td>
+              <td class="num"><span class="status-cell status-ok">1,322 MB</span></td>
+              <td class="num">5.62 s / 1.06 s / 136.7</td>
+              <td class="num">7.10 s / 2.11 s / 216.4</td>
+              <td class="num is-winner">10.04 s / 4.27 s / 306.1</td>
+              <td class="num is-winner">2,581 tok/s</td>
+            </tr>
+            <tr>
+              <td>p1 (PASTree-16, fast-prefill on)</td>
+              <td class="num"><span class="status-cell status-fail">290 MB fail</span></td>
+              <td class="num">4.68 s / 3.45 s / 164.2</td>
+              <td class="num">8.65 s / 7.29 s / 177.6</td>
+              <td class="num">17.19 s / 15.63 s / 178.7</td>
+              <td class="num">1,950 tok/s</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Chapter 7: Host-Side Discipline -->
+    <section class="chapter" id="host" aria-labelledby="host-title">
+      <div class="chapter-header">
+        <h2 id="host-title">Protect GPU speed with clean host scheduling</h2>
+        <p>Even with peak GPU occupancy, host thread contention and silent SSD spill erase half the speedup. Tundra v0.3.0 assigns non-overlapping CPU core sets to co-located workers and locks every overflow path to pinned system RAM.</p>
+      </div>
+
+      <div class="stage-frame">
+        <div class="stage-toolbar">
+          <div class="segmented" role="radiogroup" aria-label="Host CPU scheduling mode">
+            <button type="button" class="seg-btn" data-host-mode="shared" aria-checked="false" role="radio">Contended shared cores</button>
+            <button type="button" class="seg-btn is-active" data-host-mode="partitioned" aria-checked="true" role="radio">Tundra partitioned cores</button>
+          </div>
+          <p class="stage-readout" id="hostReadout">Host wait: 1.4 ms · Decode: 263 tok/s (+81%) · Prefill: 2,930 tok/s (+92%)</p>
+        </div>
+        <canvas id="hostCanvas" class="anim-canvas" role="img" aria-label="Animated dual-worker CPU core contention versus Tundra non-overlapping core sets and explicit zero-disk-spill memory boundaries"></canvas>
+        <p class="stage-caption" id="hostCaption">Isolating worker thread pools (tokenization, RAM N-gram lookups, CPU vision, HTTP) collapses host wait from 2,743 ms down to 1.4 ms per request.</p>
+      </div>
+
+      <div class="two-col-notes">
+        <div class="note-block">
+          <h3>Explicit zero-disk-spill configuration</h3>
+          <p>Locking disk spill off (--conversation-spill-mib 0), pinning the 10.73 GB N-gram table in RAM (--ple-io ram), backing overflow KV and archives in cudaHostAlloc RAM (--kv-resident, --kv-archive-gb), and running vision on CPU threads removes unpredictable NVMe stalls.</p>
+        </div>
+        <div class="note-block">
+          <h3>Deterministic latency end to end</h3>
+          <p>Every layer of the Tundra stack respects physical boundaries: 64 registers per thread on SM86, 24,122 MB usable GDDR6X with a 512 MB safety floor, fused CUDA graphs for single-user trees, paged batching past N = 4, and clean host core sets.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p class="footer-brand">Tundra SM86 Architecture Canvas</p>
+      <p class="footer-meta">All measured figures from RTX 3090 (sm_86, 300 W) benchmarks on Qwen4-35B-A3B and Muse-Glimmer-1.5-30B.</p>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
