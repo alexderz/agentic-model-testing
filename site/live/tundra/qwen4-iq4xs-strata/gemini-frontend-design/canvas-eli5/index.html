@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tiny Tundra: how a graphics card thinks fast</title>
+<meta name="description" content="A five year old friendly story about how Tundra fits a giant AI brain onto one small graphics card and makes it talk super fast.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='16' width='48' height='32' rx='8' fill='%23152443'/%3E%3Ccircle cx='24' cy='32' r='5' fill='%23FFC53D'/%3E%3Ccircle cx='40' cy='32' r='5' fill='%230FB5A3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F4F7FB;
+    --card:#FFFFFF;
+    --ink:#152443;
+    --muted:#44557A;
+    --sun:#FFC53D;
+    --coral:#FF6B5E;
+    --teal:#0FB5A3;
+    --sky:#3E8EF7;
+    --text-heading:clamp(1.75rem, 3.4vw, 2.4rem);
+    --text-body:1.0625rem;
+    --text-sm:0.875rem;
+    --ease:cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  *,*::before,*::after{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:"Nunito","Segoe UI",system-ui,-apple-system,sans-serif;
+    font-size:var(--text-body);
+    line-height:1.6;
+    overflow-x:hidden;
+  }
+  h1,h2,h3,.wordmark,.btn,.seg-btn,.fact-word{
+    font-family:"Baloo 2","Trebuchet MS",ui-rounded,system-ui,sans-serif;
+  }
+  h1{
+    margin:0 0 0.4em;
+    font-size:clamp(2.6rem, 6.4vw, 4.6rem);
+    font-weight:800;
+    line-height:1.02;
+    letter-spacing:-0.03em;
+  }
+  h2{
+    margin:0 0 0.5em;
+    font-size:var(--text-heading);
+    font-weight:800;
+    line-height:1.1;
+    letter-spacing:-0.02em;
+  }
+  p{margin:0 0 1em;max-width:62ch;}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 24px;}
+  .hl-sun{background:linear-gradient(transparent 58%, var(--sun) 58%, var(--sun) 92%, transparent 92%);}
+  .hl-teal{background:linear-gradient(transparent 58%, #9BE8DE 58%, #9BE8DE 92%, transparent 92%);}
+
+  /* top bar */
+  .top{
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+    max-width:1060px;margin:0 auto;padding:18px 24px;
+  }
+  .wordmark{
+    font-size:1.5rem;font-weight:800;letter-spacing:-0.02em;
+    color:var(--ink);text-decoration:none;white-space:nowrap;
+  }
+  .wordmark .dot{color:var(--coral);}
+  .top nav{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;}
+  .top nav a{
+    color:var(--ink);text-decoration:none;font-weight:700;font-size:var(--text-sm);
+    padding:6px 10px;border-radius:10px;
+    transition:background-color 180ms var(--ease), transform 180ms var(--ease);
+  }
+  .top nav a:hover{background:#DCE7FA;transform:translateY(-1px);}
+
+  /* hero */
+  .hero{
+    background:linear-gradient(180deg,#E3EEFF 0%, var(--paper) 100%);
+    padding:36px 0 0;
+    text-align:center;
+  }
+  .hero h1{max-width:17ch;margin-left:auto;margin-right:auto;}
+  .hero .hero-sub{
+    margin:0 auto 1.4em;max-width:46ch;font-weight:600;color:var(--muted);
+  }
+  .btn{
+    display:inline-block;
+    font-size:var(--text-body);font-weight:800;
+    padding:0.75em 1.5em;
+    border:3px solid var(--ink);border-radius:16px;
+    background:var(--ink);color:#FFFFFF;
+    box-shadow:4px 4px 0 var(--ink);
+    cursor:pointer;text-decoration:none;
+    transition:transform 180ms var(--ease), box-shadow 180ms var(--ease), background-color 180ms var(--ease);
+  }
+  .btn:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink);}
+  .btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
+  .btn:disabled{opacity:0.55;cursor:default;transform:none;box-shadow:4px 4px 0 var(--ink);}
+  .btn-sun{background:var(--sun);color:var(--ink);}
+  .btn:focus-visible, .top nav a:focus-visible, .seg-btn:focus-visible, .rule:focus-visible{
+    outline:3px solid var(--sky);outline-offset:3px;
+  }
+  .stage{
+    margin:44px auto 0;
+    max-width:1060px;
+    border-top:3px solid var(--ink);
+    background:
+      radial-gradient(circle at 12% 30%, rgba(255,197,61,0.35), transparent 34%),
+      radial-gradient(circle at 88% 70%, rgba(15,181,163,0.22), transparent 40%),
+      #EAF2FF;
+  }
+  .stage canvas{display:block;width:100%;height:250px;}
+
+  /* chapters */
+  .chapter{padding:72px 0;}
+  .chapter-sun{background:#FFF1CE;}
+  .chapter-mint{background:#DFF6F1;}
+  .chapter-sky{background:#E3EEFF;}
+  .chapter-coral{background:#FFE7E2;}
+  .chapter p{color:var(--ink);}
+  .chapter .lede{font-weight:700;}
+
+  .card{
+    background:var(--card);
+    border:3px solid var(--ink);
+    border-radius:20px;
+    box-shadow:6px 6px 0 var(--ink);
+    padding:26px;
+    margin-top:26px;
+  }
+  .demo-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px;}
+  .demo-title{font-weight:800;font-size:var(--text-body);margin:0;}
+  .readout{
+    margin:16px 0 0;font-weight:800;font-size:var(--text-body);
+    min-height:1.6em;
+  }
+  .readout .good{color:#0A7C6F;}
+  .readout .bad{color:#C93A2E;}
+
+  /* chapter 1: knobs */
+  .box-frame{
+    position:relative;
+    border:4px solid var(--coral);
+    border-radius:18px;
+    padding:20px;
+    background:#FFF8F5;
+    transition:border-color 300ms var(--ease), background-color 300ms var(--ease);
+  }
+  .box-frame.squished{border-color:var(--teal);background:#F0FBF9;}
+  .box-label{
+    position:absolute;top:-16px;left:18px;
+    background:var(--card);border:3px solid var(--ink);border-radius:10px;
+    padding:2px 12px;font-weight:800;font-size:var(--text-sm);
+  }
+  .knobs{
+    display:grid;grid-template-columns:repeat(16,1fr);gap:11px;
+    transition:gap 320ms var(--ease);
+  }
+  .box-frame.squished .knobs{gap:4px;}
+  .knob{
+    aspect-ratio:1/1;border-radius:50%;
+    background:var(--coral);
+    transform:scale(1);
+    transition:transform 320ms var(--ease), background-color 320ms var(--ease);
+  }
+  .knob:nth-child(3n){background:var(--sun);}
+  .knob:nth-child(3n+1){background:var(--teal);}
+  .box-frame.squished .knob{transform:scale(0.55);}
+  .stamp{
+    position:absolute;right:14px;top:-20px;
+    background:var(--teal);color:#fff;
+    border:3px solid var(--ink);border-radius:12px;
+    padding:4px 14px;font-weight:800;font-size:var(--text-body);
+    transform:rotate(6deg) scale(0);opacity:0;
+    transition:transform 260ms var(--ease), opacity 260ms var(--ease);
+  }
+  .box-frame.squished .stamp{transform:rotate(6deg) scale(1);opacity:1;}
+
+  /* chapter 2: stickers */
+  .knob-row{display:flex;flex-wrap:wrap;gap:12px;}
+  .num-chip{
+    position:relative;
+    min-width:74px;text-align:center;
+    border:3px solid var(--ink);border-radius:12px;
+    background:var(--card);
+    padding:10px 8px;font-weight:800;font-variant-numeric:tabular-nums;
+    transition:transform 260ms var(--ease), background-color 260ms var(--ease);
+  }
+  .num-chip .sticker{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:var(--sun);border-radius:9px;
+    transform:scale(0);opacity:0;
+    transition:transform 260ms var(--ease), opacity 260ms var(--ease);
+  }
+  .num-chip.packed{transform:scale(0.94);background:#FFF6DF;}
+  .num-chip.packed .sticker{transform:scale(1);opacity:1;}
+  .byte-meter{
+    margin-top:18px;height:26px;border:3px solid var(--ink);border-radius:13px;
+    background:var(--card);overflow:hidden;
+  }
+  .byte-fill{
+    height:100%;width:100%;
+    background:repeating-linear-gradient(45deg, var(--coral) 0 12px, #FF8B80 12px 24px);
+    transform-origin:left center;
+    transition:transform 420ms var(--ease), background 420ms var(--ease);
+  }
+  .byte-fill.packed{
+    background:repeating-linear-gradient(45deg, var(--teal) 0 12px, #4FD0C2 12px 24px);
+    transform:scaleX(0.25);
+  }
+  .byte-caption{display:flex;justify-content:space-between;font-weight:800;font-size:var(--text-sm);margin-top:6px;}
+
+  /* chapter 3: guessing game */
+  .slots{display:flex;flex-wrap:wrap;gap:12px;}
+  .slot{
+    flex:1 1 90px;min-width:86px;
+    border:3px dashed var(--ink);border-radius:14px;
+    background:var(--card);
+    padding:12px 8px;text-align:center;
+    position:relative;
+    transition:border-color 240ms var(--ease), background-color 240ms var(--ease), transform 240ms var(--ease);
+  }
+  .slot .guess{font-weight:800;font-size:var(--text-body);opacity:0;transform:translateY(6px);transition:opacity 200ms var(--ease), transform 200ms var(--ease);}
+  .slot.filled{border-style:solid;}
+  .slot.filled .guess{opacity:1;transform:translateY(0);}
+  .slot .mark{
+    position:absolute;top:-14px;right:-10px;
+    width:30px;height:30px;border-radius:50%;
+    border:3px solid var(--ink);
+    display:flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:var(--text-sm);
+    transform:scale(0);transition:transform 220ms var(--ease);
+    background:var(--card);
+  }
+  .slot.right .mark{transform:scale(1);background:#BDF0E6;}
+  .slot.wrong .mark{transform:scale(1);background:#FFC9C2;}
+  .slot.wrong{border-color:#C93A2E;background:#FFF3F1;}
+  .speed-rows{margin-top:22px;display:grid;gap:12px;}
+  .speed-row{display:grid;grid-template-columns:minmax(150px,220px) 1fr auto;gap:12px;align-items:center;font-weight:700;font-size:var(--text-sm);}
+  .speed-track{height:20px;border:3px solid var(--ink);border-radius:10px;background:var(--card);overflow:hidden;}
+  .speed-fill{height:100%;transform:scaleX(0);transform-origin:left center;transition:transform 520ms var(--ease);}
+  .speed-fill.slow{background:var(--coral);}
+  .speed-fill.fast{background:var(--teal);}
+  .go .speed-fill.slow{transform:scaleX(0.74);}
+  .go .speed-fill.fast{transform:scaleX(1);}
+  .speed-num{font-variant-numeric:tabular-nums;min-width:86px;text-align:right;}
+
+  /* chapter 4: friends */
+  .seg{display:inline-flex;border:3px solid var(--ink);border-radius:14px;overflow:hidden;background:var(--card);}
+  .seg-btn{
+    font-size:var(--text-body);font-weight:800;
+    padding:10px 18px;border:none;background:var(--card);color:var(--ink);
+    cursor:pointer;
+    transition:background-color 180ms var(--ease), color 180ms var(--ease);
+  }
+  .seg-btn + .seg-btn{border-left:3px solid var(--ink);}
+  .seg-btn[aria-pressed="true"]{background:var(--ink);color:#fff;}
+  .race{margin-top:22px;display:grid;gap:14px;}
+  .race-row{display:grid;grid-template-columns:minmax(150px,220px) 1fr auto;gap:12px;align-items:center;font-weight:700;font-size:var(--text-sm);}
+  .race-track{height:26px;border:3px solid var(--ink);border-radius:12px;background:var(--card);overflow:hidden;}
+  .race-fill{height:100%;transform-origin:left center;transition:transform 320ms var(--ease);}
+  .race-fill.guess{background:var(--sky);}
+  .race-fill.pot{background:var(--sun);}
+  .race-num{font-variant-numeric:tabular-nums;min-width:76px;text-align:right;}
+  .winner{margin:18px 0 0;font-weight:800;}
+
+  /* chapter 5: rules */
+  .rules{display:grid;gap:14px;}
+  .rule{
+    display:flex;align-items:center;gap:14px;text-align:left;
+    border:3px solid var(--ink);border-radius:16px;background:var(--card);
+    padding:16px 18px;cursor:pointer;
+    font:inherit;font-weight:700;color:var(--ink);
+    transition:transform 180ms var(--ease), background-color 180ms var(--ease);
+  }
+  .rule:hover{transform:translateX(4px);}
+  .rule .tick{
+    flex:0 0 34px;width:34px;height:34px;border-radius:10px;
+    border:3px solid var(--ink);background:var(--card);
+    display:flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:var(--text-body);
+    transition:background-color 200ms var(--ease), transform 200ms var(--ease);
+  }
+  .rule.checked{background:#F0FBF9;}
+  .rule.checked .tick{background:var(--teal);color:#fff;transform:scale(1.06);}
+  .rule .tick::after{content:"";opacity:0;transition:opacity 160ms var(--ease);}
+  .rule.checked .tick::after{content:"✓";opacity:1;}
+  .tidy-msg{
+    margin:18px 0 0;font-weight:800;color:#0A7C6F;
+    opacity:0;transform:translateY(8px);
+    transition:opacity 260ms var(--ease), transform 260ms var(--ease);
+  }
+  .tidy-msg.show{opacity:1;transform:translateY(0);}
+
+  /* recap */
+  .recap{padding:80px 0 64px;text-align:center;}
+  .facts{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:22px;
+    margin-top:34px;text-align:left;
+  }
+  .fact{border-top:6px solid var(--ink);padding-top:14px;}
+  .fact:nth-child(1){border-top-color:var(--coral);}
+  .fact:nth-child(2){border-top-color:var(--teal);}
+  .fact:nth-child(3){border-top-color:var(--sun);}
+  .fact-word{font-size:var(--text-heading);font-weight:800;line-height:1.05;letter-spacing:-0.02em;margin:0 0 6px;}
+  .fact p{font-size:var(--text-body);color:var(--muted);font-weight:600;margin:0;}
+  .closing{margin:44px auto 0;max-width:52ch;font-weight:700;}
+
+  footer{
+    border-top:3px solid var(--ink);
+    padding:22px 24px 30px;
+    text-align:center;
+    font-size:var(--text-sm);
+    color:var(--muted);
+    background:var(--paper);
+  }
+
+  @media (max-width:760px){
+    .top nav{display:none;}
+    .chapter{padding:56px 0;}
+    .knobs{grid-template-columns:repeat(10,1fr);}
+    .facts{grid-template-columns:1fr;}
+    .speed-row,.race-row{grid-template-columns:1fr auto;}
+    .speed-row .speed-track,.race-row .race-track{grid-column:1 / -1;grid-row:2;}
+    .stage canvas{height:210px;}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto;}
+    *,*::before,*::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important;}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="wordmark" href="#top">Tiny Tundra<span class="dot">.</span></a>
+  <nav aria-label="Story chapters">
+    <a href="#box">The box</a>
+    <a href="#stickers">Stickers</a>
+    <a href="#guess">Guessing</a>
+    <a href="#friends">Friends</a>
+    <a href="#rules">Rules</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <section class="hero">
+    <div class="wrap">
+      <h1>How does a tiny graphics card learn to <span class="hl-sun">think</span> super fast?</h1>
+      <p class="hero-sub">A story about a giant brain, a small box, and clever tricks. Told for a five year old, and grown ups will grin too.</p>
+      <a class="btn" href="#box">Start the story</a>
+    </div>
+    <div class="stage">
+      <canvas id="flow" role="img" aria-label="Words streaming out of a graphics card chip"></canvas>
+    </div>
+  </section>
+
+  <section id="box" class="chapter chapter-sun">
+    <div class="wrap">
+      <h2>A giant brain in a tiny box</h2>
+      <p class="lede">The AI brain is made of 35 billion tiny number knobs. The graphics card is a box that only holds 24 gigabytes.</p>
+      <p>If you drop every knob in the box as is, the box would burst. Tundra's trick is to squish each knob into a tiny code, like rolling a sleeping bag so it fits in a suitcase. Press the button and watch the knobs squish.</p>
+      <div class="card">
+        <div class="demo-head">
+          <p class="demo-title">The 24 gigabyte box</p>
+          <button class="btn btn-sun" id="squishBtn" type="button">Squish the knobs</button>
+        </div>
+        <div class="box-frame" id="boxFrame">
+          <span class="box-label">24 GB box</span>
+          <span class="stamp" id="stamp">it fits!</span>
+          <div class="knobs" id="knobs" aria-hidden="true"></div>
+        </div>
+        <p class="readout" id="squishReadout" aria-live="polite">Loose knobs: the box is bursting at the seams.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="stickers" class="chapter chapter-mint">
+    <div class="wrap">
+      <h2>The secret sticker code</h2>
+      <p class="lede">Writing every knob the long way takes 16 little boxes, called bits, for each one.</p>
+      <p>Tundra keeps a secret sticker book instead. Every knob gets one tiny sticker, and the chip reads stickers directly, with no unwrapping. The old way is like unwrapping every present before you can play. The Tundra way hands the chip the wrapped presents. Press the button to pack 8 knobs.</p>
+      <div class="card">
+        <div class="demo-head">
+          <p class="demo-title">Eight knobs, two ways</p>
+          <button class="btn btn-sun" id="packBtn" type="button">Pack the knobs</button>
+        </div>
+        <div class="knob-row" id="knobRow"></div>
+        <div class="byte-meter" aria-hidden="true"><div class="byte-fill" id="byteFill"></div></div>
+        <div class="byte-caption" aria-hidden="true"><span>the long way</span><span id="byteRight">16 bytes</span></div>
+        <p class="readout" id="packReadout" aria-live="polite">Long way: 8 knobs take 16 bytes of the box.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="guess" class="chapter chapter-sky">
+    <div class="wrap">
+      <h2>The guessing game</h2>
+      <p class="lede">Talking one word at a time is like walking to the fridge for every single bite.</p>
+      <p>So Tundra hires a tiny helper. The helper guesses the next few words. The big brain checks all the guesses in one single trip. Right guesses stay, wrong ones get fixed. The story comes out exactly the same, but much faster. Press the button to play.</p>
+      <div class="card" id="guessCard">
+        <div class="demo-head">
+          <p class="demo-title">The helper guesses a story</p>
+          <button class="btn btn-sun" id="guessBtn" type="button">Play the guessing game</button>
+        </div>
+        <div class="slots" id="slots"></div>
+        <div class="speed-rows">
+          <div class="speed-row">
+            <span>one word at a time</span>
+            <div class="speed-track"><div class="speed-fill slow"></div></div>
+            <span class="speed-num">176 words/s</span>
+          </div>
+          <div class="speed-row">
+            <span>with the guessing helper</span>
+            <div class="speed-track"><div class="speed-fill fast"></div></div>
+            <span class="speed-num">238 words/s</span>
+          </div>
+        </div>
+        <p class="readout" id="guessReadout" aria-live="polite">Press play to see the helper guess.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="friends" class="chapter chapter-coral">
+    <div class="wrap">
+      <h2>Cooking for friends</h2>
+      <p class="lede">When only one friend is talking, the guessing game is the fastest way to cook.</p>
+      <p>But when 8 or 16 friends ask things at the same time, the kitchen is already busy. Then it is better to cook all the orders in one big pot. Tundra notices and switches by itself. Pick how many friends are at the table.</p>
+      <div class="card">
+        <div class="demo-head">
+          <p class="demo-title">Who finishes first?</p>
+          <div class="seg" role="group" aria-label="Number of friends">
+            <button class="seg-btn" type="button" data-friends="1" aria-pressed="true">1 friend</button>
+            <button class="seg-btn" type="button" data-friends="8" aria-pressed="false">8 friends</button>
+            <button class="seg-btn" type="button" data-friends="16" aria-pressed="false">16 friends</button>
+          </div>
+        </div>
+        <div class="race">
+          <div class="race-row">
+            <span>guessing game</span>
+            <div class="race-track"><div class="race-fill guess" id="raceGuess"></div></div>
+            <span class="race-num" id="raceGuessNum">4.6 s</span>
+          </div>
+          <div class="race-row">
+            <span>one big pot</span>
+            <div class="race-track"><div class="race-fill pot" id="racePot"></div></div>
+            <span class="race-num" id="racePotNum">5.6 s</span>
+          </div>
+        </div>
+        <p class="winner" id="winnerMsg" aria-live="polite">With 1 friend, the guessing game wins: 4.6 seconds against 5.6 seconds.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="rules" class="chapter chapter-mint">
+    <div class="wrap">
+      <h2>Tidy desk rules</h2>
+      <p class="lede">Tundra also keeps a very tidy desk. Three rules stop all the surprises.</p>
+      <p>Tap each rule to check it off.</p>
+      <div class="card">
+        <div class="rules">
+          <button class="rule" type="button" aria-pressed="false">
+            <span class="tick" aria-hidden="true"></span>
+            <span>Nothing ever spills onto the slow disk. Everything stays in fast memory.</span>
+          </button>
+          <button class="rule" type="button" aria-pressed="false">
+            <span class="tick" aria-hidden="true"></span>
+            <span>Things that are used less often nap in the big room, which is the computer's memory.</span>
+          </button>
+          <button class="rule" type="button" aria-pressed="false">
+            <span class="tick" aria-hidden="true"></span>
+            <span>Every worker gets its own corner of the CPU, so nobody bumps into anybody.</span>
+          </button>
+        </div>
+        <p class="tidy-msg" id="tidyMsg">Desk tidy! No spills, no bumps, no waiting.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="recap" id="recap">
+    <div class="wrap">
+      <h2>The big recap</h2>
+      <div class="facts">
+        <div class="fact">
+          <p class="fact-word">One 24 GB box</p>
+          <p>The whole giant brain squishes in and still leaves room to breathe.</p>
+        </div>
+        <div class="fact">
+          <p class="fact-word">220+ words per second</p>
+          <p>The guessing helper fills every idle moment with extra words.</p>
+        </div>
+        <div class="fact">
+          <p class="fact-word">Same answers</p>
+          <p>Every trick keeps the story exactly the same. Faster, not different.</p>
+        </div>
+      </div>
+      <p class="closing">That is the whole trick: squish, sticker, guess, share, and keep the desk tidy. Now you know how the tiny card thinks.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  Built as one HTML file with vanilla CSS and JS. Numbers come from the Tundra v0.3.0 notes on an RTX 3090 graphics card.
+</footer>
+
+<script>
+(function(){
+  "use strict";
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- hero canvas: words streaming out of the chip ---------- */
+  var canvas = document.getElementById("flow");
+  var ctx = canvas.getContext("2d");
+  var words = ["the","cat","sat","on","mat","and","then","ran","away","!","zoom","brain"];
+  var colors = ["#152443","#0FB5A3","#FF6B5E","#3E8EF7","#B8860B"];
+  var parts = [];
+  var W = 0, H = 0, dpr = 1;
+  var lastSpawn = 0;
+
+  function sizeCanvas(){
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = canvas.clientWidth;
+    H = canvas.clientHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function chipRect(){
+    var cw = Math.min(120, W * 0.16);
+    var ch = cw * 0.72;
+    return {x: 26, y: H/2 - ch/2, w: cw, h: ch};
+  }
+
+  function drawChip(){
+    var c = chipRect();
+    ctx.save();
+    ctx.fillStyle = "#152443";
+    ctx.strokeStyle = "#152443";
+    ctx.lineWidth = 3;
+    var r = 12;
+    ctx.beginPath();
+    ctx.moveTo(c.x + r, c.y);
+    ctx.arcTo(c.x + c.w, c.y, c.x + c.w, c.y + c.h, r);
+    ctx.arcTo(c.x + c.w, c.y + c.h, c.x, c.y + c.h, r);
+    ctx.arcTo(c.x, c.y + c.h, c.x, c.y, r);
+    ctx.arcTo(c.x, c.y, c.x + c.w, c.y, r);
+    ctx.closePath();
+    ctx.fill();
+    /* pins */
+    var pins = 4;
+    ctx.strokeStyle = "#152443";
+    for (var i = 0; i < pins; i++){
+      var py = c.y + (i + 0.5) * (c.h / pins);
+      ctx.beginPath(); ctx.moveTo(c.x - 10, py); ctx.lineTo(c.x, py); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(c.x + c.w, py); ctx.lineTo(c.x + c.w + 10, py); ctx.stroke();
+    }
+    ctx.fillStyle = "#FFC53D";
+    ctx.font = "800 " + Math.max(13, c.w * 0.16) + "px 'Baloo 2', 'Trebuchet MS', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("GPU", c.x + c.w/2, c.y + c.h/2);
+    ctx.restore();
+  }
+
+  function spawn(word){
+    var c = chipRect();
+    parts.push({
+      x: c.x + c.w + 14,
+      y: c.y + c.h/2 + (Math.random() - 0.5) * 30,
+      vx: 1.4 + Math.random() * 1.6,
+      amp: 8 + Math.random() * 16,
+      phase: Math.random() * Math.PI * 2,
+      word: word || words[Math.floor(Math.random() * words.length)],
+      color: colors[Math.floor(Math.random() * colors.length)],
+      size: 15 + Math.random() * 9,
+      born: performance.now()
+    });
+  }
+
+  function drawParts(now){
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (var i = parts.length - 1; i >= 0; i--){
+      var p = parts[i];
+      p.x += p.vx;
+      var y = p.y + Math.sin(now / 480 + p.phase) * p.amp;
+      var alpha = 1;
+      if (p.x > W - 130) alpha = Math.max(0, (W - p.x) / 130);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.font = "800 " + p.size + "px 'Baloo 2', 'Trebuchet MS', sans-serif";
+      ctx.fillText(p.word, p.x, y);
+      if (p.x > W + 40) parts.splice(i, 1);
+    }
+    ctx.restore();
+  }
+
+  function frame(now){
+    ctx.clearRect(0, 0, W, H);
+    drawChip();
+    if (now - lastSpawn > 420 && parts.length < 14){
+      spawn();
+      lastSpawn = now;
+    }
+    drawParts(now);
+    if (!reduceMotion) requestAnimationFrame(frame);
+  }
+
+  function initCanvas(){
+    sizeCanvas();
+    if (reduceMotion){
+      /* one static, composed frame */
+      ctx.clearRect(0, 0, W, H);
+      drawChip();
+      var c = chipRect();
+      ["the","cat","sat","on","mat"].forEach(function(w, i){
+        ctx.globalAlpha = 1 - i * 0.13;
+        ctx.fillStyle = colors[i % colors.length];
+        ctx.font = "800 " + (16 + i) + "px 'Baloo 2', 'Trebuchet MS', sans-serif";
+        ctx.fillText(w, c.x + c.w + 30 + i * 64, H/2 + Math.sin(i) * 22);
+      });
+      ctx.globalAlpha = 1;
+    } else {
+      requestAnimationFrame(frame);
+    }
+  }
+  var resizeTimer = null;
+  window.addEventListener("resize", function(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){ sizeCanvas(); if (reduceMotion) initCanvas(); }, 120);
+  });
+  initCanvas();
+
+  /* ---------- chapter 1: knobs ---------- */
+  var knobsEl = document.getElementById("knobs");
+  for (var k = 0; k < 128; k++){
+    var d = document.createElement("span");
+    d.className = "knob";
+    knobsEl.appendChild(d);
+  }
+  var squishBtn = document.getElementById("squishBtn");
+  var boxFrame = document.getElementById("boxFrame");
+  var squishReadout = document.getElementById("squishReadout");
+  var squished = false;
+  squishBtn.addEventListener("click", function(){
+    squished = !squished;
+    boxFrame.classList.toggle("squished", squished);
+    squishBtn.textContent = squished ? "Unsquish the knobs" : "Squish the knobs";
+    squishReadout.innerHTML = squished
+      ? '<span class="good">Squished: everything fits with room to spare.</span>'
+      : 'Loose knobs: the box is bursting at the seams.';
+  });
+
+  /* ---------- chapter 2: stickers ---------- */
+  var nums = ["0.72","-1.31","2.05","-0.44","1.18","-2.70","0.09","1.83"];
+  var stickers = ["S42","S07","S91","S13","S58","S76","S02","S64"];
+  var knobRow = document.getElementById("knobRow");
+  nums.forEach(function(n, i){
+    var chip = document.createElement("span");
+    chip.className = "num-chip";
+    chip.innerHTML = '<span class="num">' + n + '</span><span class="sticker">' + stickers[i] + '</span>';
+    knobRow.appendChild(chip);
+  });
+  var packBtn = document.getElementById("packBtn");
+  var byteFill = document.getElementById("byteFill");
+  var byteRight = document.getElementById("byteRight");
+  var packReadout = document.getElementById("packReadout");
+  var packed = false;
+  packBtn.addEventListener("click", function(){
+    packed = !packed;
+    var chips = knobRow.children;
+    for (var i = 0; i < chips.length; i++){
+      chips[i].classList.toggle("packed", packed);
+    }
+    byteFill.classList.toggle("packed", packed);
+    byteRight.textContent = packed ? "4 bytes" : "16 bytes";
+    packBtn.textContent = packed ? "Unpack the knobs" : "Pack the knobs";
+    packReadout.innerHTML = packed
+      ? '<span class="good">Packed: 8 knobs take 4 bytes. That is 4 times smaller!</span>'
+      : 'Long way: 8 knobs take 16 bytes of the box.';
+  });
+
+  /* ---------- chapter 3: guessing game ---------- */
+  var guesses = ["the","cat","sat","on","moo"];
+  var right = [true,true,true,true,false];
+  var slotsEl = document.getElementById("slots");
+  var guessCard = document.getElementById("guessCard");
+  var guessBtn = document.getElementById("guessBtn");
+  var guessReadout = document.getElementById("guessReadout");
+  var slotEls = [];
+  guesses.forEach(function(){
+    var s = document.createElement("div");
+    s.className = "slot";
+    s.innerHTML = '<span class="mark" aria-hidden="true"></span><span class="guess"></span>';
+    slotsEl.appendChild(s);
+    slotEls.push(s);
+  });
+  var playing = false;
+  function resetSlots(){
+    slotEls.forEach(function(s){
+      s.className = "slot";
+      s.querySelector(".guess").textContent = "";
+      s.querySelector(".mark").textContent = "";
+    });
+    guessCard.classList.remove("go");
+  }
+  function finishGuess(){
+    guessReadout.innerHTML = '<span class="good">4 of 5 guesses right in one trip. The brain fixes "moo" to "mat". Same story, 238 words per second!</span>';
+    guessCard.classList.add("go");
+    guessBtn.disabled = false;
+    guessBtn.textContent = "Play again";
+    playing = false;
+  }
+  guessBtn.addEventListener("click", function(){
+    if (playing) return;
+    playing = true;
+    guessBtn.disabled = true;
+    resetSlots();
+    guessReadout.textContent = "The tiny helper is guessing...";
+    var step = reduceMotion ? 0 : 240;
+    guesses.forEach(function(w, i){
+      setTimeout(function(){
+        slotEls[i].classList.add("filled");
+        slotEls[i].querySelector(".guess").textContent = w;
+      }, step * (i + 1));
+    });
+    var checkStart = step * (guesses.length + 1) + (reduceMotion ? 0 : 320);
+    right.forEach(function(ok, i){
+      setTimeout(function(){
+        slotEls[i].classList.add(ok ? "right" : "wrong");
+        slotEls[i].querySelector(".mark").textContent = ok ? "✓" : "✗";
+        if (i === right.length - 1) finishGuess();
+      }, checkStart + step * i * 0.8);
+    });
+    if (reduceMotion) finishGuess();
+  });
+
+  /* ---------- chapter 4: friends ---------- */
+  var raceData = {
+    "1":  {guess: 4.6,  pot: 5.6,  msg: "With 1 friend, the guessing game wins: 4.6 seconds against 5.6 seconds."},
+    "8":  {guess: 9.2,  pot: 7.1,  msg: "With 8 friends, the big pot wins: 7.1 seconds against 9.2 seconds."},
+    "16": {guess: 18.4, pot: 10.0, msg: "With 16 friends, the big pot wins by a landslide: 10.0 seconds against 18.4 seconds."}
+  };
+  var maxTime = 18.4;
+  var raceGuess = document.getElementById("raceGuess");
+  var racePot = document.getElementById("racePot");
+  var raceGuessNum = document.getElementById("raceGuessNum");
+  var racePotNum = document.getElementById("racePotNum");
+  var winnerMsg = document.getElementById("winnerMsg");
+  var segBtns = document.querySelectorAll(".seg-btn");
+  function setFriends(n){
+    var d = raceData[n];
+    raceGuess.style.transform = "scaleX(" + (d.guess / maxTime) + ")";
+    racePot.style.transform = "scaleX(" + (d.pot / maxTime) + ")";
+    raceGuessNum.textContent = d.guess.toFixed(1) + " s";
+    racePotNum.textContent = d.pot.toFixed(1) + " s";
+    winnerMsg.textContent = d.msg;
+    segBtns.forEach(function(b){
+      b.setAttribute("aria-pressed", b.getAttribute("data-friends") === n ? "true" : "false");
+    });
+  }
+  segBtns.forEach(function(b){
+    b.addEventListener("click", function(){ setFriends(b.getAttribute("data-friends")); });
+  });
+  setFriends("1");
+
+  /* ---------- chapter 5: rules ---------- */
+  var ruleBtns = document.querySelectorAll(".rule");
+  var tidyMsg = document.getElementById("tidyMsg");
+  function updateTidy(){
+    var count = 0;
+    ruleBtns.forEach(function(b){ if (b.classList.contains("checked")) count++; });
+    tidyMsg.classList.toggle("show", count === ruleBtns.length);
+  }
+  ruleBtns.forEach(function(b){
+    b.addEventListener("click", function(){
+      var on = b.classList.toggle("checked");
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      updateTidy();
+    });
+  });
+})();
+</script>
+</body>
+</html>

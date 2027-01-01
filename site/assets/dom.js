@@ -8,7 +8,7 @@ const COLOR_RE = /^(#[0-9a-f]{3,8}|hsl\(\d{1,3} \d{1,3}% \d{1,3}%\)|rgba?\([\d.,
 export const REPO_PREFIX = 'https://github.com/alexderz/agentic-model-testing';
 export const FRAME_RE = /^(?!.*\.\.)frames\/(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.webp$/;
 export const LIVE_SETS = ['pagoda', 'agent-pagoda', 'orrery', 'agent-orrery'];
-export const LIVE_RE = /^(?!.*\.\.)live\/(?:(?:pagoda|agent-pagoda)\/[A-Za-z0-9._-]+\/page\.html|(?:orrery|agent-orrery)\/[A-Za-z0-9._-]+\/orrery\.svg)$/;
+export const LIVE_RE = /^(?!.*\.\.)live\/(?:(?:pagoda|agent-pagoda)\/[A-Za-z0-9._-]+\/page\.html|(?:orrery|agent-orrery)\/[A-Za-z0-9._-]+\/orrery\.svg|tundra\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/index\.html)$/;
 export const ORRERY_IMG_RE = /^(?!.*\.\.)live\/(?:orrery|agent-orrery)\/[A-Za-z0-9._-]+\/orrery\.svg$/;
 export const LABYRINTH_RE = /^(?!.*\.\.)live\/labyrinth\/[A-Za-z0-9._-]+\/labyrinth\.json$/;
 
@@ -92,7 +92,7 @@ function setAttrs(node, attrs) {
     if (URL_ATTRS.has(k)) {
       const s = String(v);
       if (k === 'src' && !(node.tagName === 'IFRAME' ? isLiveUrl(s) : (isFrameUrl(s) || isOrreryImgUrl(s)))) continue;
-      if (k === 'href' && !(isRepoUrl(s) || /^#[A-Za-z0-9/._-]+$/.test(s))) continue;
+      if (k === 'href' && !(isRepoUrl(s) || isLiveUrl(s) || /^#[A-Za-z0-9/._-]+$/.test(s))) continue;
       if (k !== 'src' && k !== 'href') continue;
     }
     node.setAttribute(k, v === true ? '' : String(v));

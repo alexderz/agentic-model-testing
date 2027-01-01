@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tundra × Ampere: Optimizing 35B MoE on RTX 3090</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2300d992' d='M13 2 4.5 13.5h5L9.5 22 19 9.5h-5.5L13 2z'/%3E%3C/svg%3E">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --abyss-black: #050507;
+            --carbon-surface: #101010;
+            --warm-charcoal: #3d3a39;
+            --emerald-green: #00d992;
+            --mint-green: #2fd6a1;
+            --snow-white: #f2f2f2;
+            --warm-parchment: #b8b3b0;
+            --steel-slate: #8b949e;
+            --soft-purple: #818cf8;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+            background: var(--abyss-black);
+            color: var(--snow-white);
+            line-height: 1.6;
+            overflow-x: hidden;
+        }
+
+        .container {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 0 32px;
+        }
+
+        /* Hero Section */
+        .hero {
+            padding: 96px 0 64px;
+            position: relative;
+        }
+
+        .hero::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 1px;
+            height: 48px;
+            background: linear-gradient(to bottom, var(--emerald-green), transparent);
+            opacity: 0.5;
+        }
+
+        h1 {
+            font-size: 48px;
+            font-weight: 700;
+            line-height: 1.1;
+            letter-spacing: -0.6px;
+            margin-bottom: 24px;
+            background: linear-gradient(135deg, var(--snow-white), var(--steel-slate));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .hero-subtitle {
+            font-size: 20px;
+            color: var(--warm-parchment);
+            max-width: 800px;
+            margin-bottom: 40px;
+            font-weight: 300;
+        }
+
+        .hardware-specs {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            margin-top: 32px;
+        }
+
+        .spec-badge {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 6px;
+            padding: 8px 16px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 13px;
+            color: var(--steel-slate);
+        }
+
+        .spec-badge strong {
+            color: var(--emerald-green);
+            font-weight: 500;
+        }
+
+        /* Navigation Tabs */
+        .nav-tabs {
+            display: flex;
+            gap: 8px;
+            border-bottom: 1px solid var(--warm-charcoal);
+            margin-bottom: 48px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .nav-tabs::-webkit-scrollbar {
+            display: none;
+        }
+
+        .nav-tab {
+            background: transparent;
+            border: none;
+            color: var(--steel-slate);
+            padding: 12px 20px;
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            white-space: nowrap;
+            border-bottom: 2px solid transparent;
+            transition: all 0.3s ease;
+        }
+
+        .nav-tab:hover {
+            color: var(--snow-white);
+        }
+
+        .nav-tab.active {
+            color: var(--emerald-green);
+            border-bottom-color: var(--emerald-green);
+        }
+
+        /* Content Sections */
+        .section {
+            display: none;
+            animation: fadeIn 0.4s ease;
+        }
+
+        .section.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        h2 {
+            font-size: 36px;
+            font-weight: 700;
+            line-height: 1.11;
+            letter-spacing: -0.9px;
+            margin-bottom: 16px;
+            color: var(--snow-white);
+        }
+
+        h3 {
+            font-size: 24px;
+            font-weight: 700;
+            line-height: 1.33;
+            letter-spacing: -0.6px;
+            margin: 32px 0 16px;
+            color: var(--emerald-green);
+        }
+
+        h4 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 24px 0 12px;
+            color: var(--snow-white);
+        }
+
+        p {
+            color: var(--warm-parchment);
+            margin-bottom: 16px;
+            font-size: 16px;
+        }
+
+        /* Cards */
+        .card {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 8px;
+            padding: 24px;
+            margin-bottom: 24px;
+        }
+
+        .card.highlight {
+            border: 2px solid var(--emerald-green);
+        }
+
+        /* Code Blocks */
+        .code-block {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 6px;
+            padding: 20px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 13px;
+            color: var(--steel-slate);
+            overflow-x: auto;
+            margin: 16px 0;
+            line-height: 1.5;
+        }
+
+        .code-block strong {
+            color: var(--emerald-green);
+        }
+
+        /* Grid Layouts */
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 24px;
+            margin: 24px 0;
+        }
+
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin: 24px 0;
+        }
+
+        /* Comparison Tables */
+        .table-wrap {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            margin: 24px 0;
+        }
+
+        .comparison-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+
+        .comparison-table th {
+            background: var(--carbon-surface);
+            color: var(--emerald-green);
+            padding: 12px;
+            text-align: left;
+            font-weight: 600;
+            border: 1px solid var(--warm-charcoal);
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .comparison-table td {
+            padding: 12px;
+            border: 1px solid var(--warm-charcoal);
+            color: var(--warm-parchment);
+        }
+
+        .comparison-table tr:hover {
+            background: rgba(0, 217, 146, 0.05);
+        }
+
+        /* Metrics Display */
+        .metric-card {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .metric-value {
+            font-size: 36px;
+            font-weight: 700;
+            color: var(--emerald-green);
+            margin-bottom: 8px;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .metric-label {
+            font-size: 14px;
+            color: var(--steel-slate);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* Interactive Elements */
+        .info-box {
+            background: rgba(0, 217, 146, 0.08);
+            border-left: 3px solid var(--emerald-green);
+            padding: 16px 20px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+
+        .warning-box {
+            background: rgba(255, 186, 0, 0.08);
+            border-left: 3px solid #ffba00;
+            padding: 16px 20px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+
+        .warning-box strong {
+            color: #ffba00;
+        }
+
+        /* Lists */
+        ul, ol {
+            margin: 16px 0 16px 24px;
+            color: var(--warm-parchment);
+        }
+
+        li {
+            margin-bottom: 8px;
+        }
+
+        code {
+            font-family: 'JetBrains Mono', monospace;
+            background: rgba(0, 217, 146, 0.1);
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 0.9em;
+            color: var(--mint-green);
+        }
+
+        /* Diagrams */
+        .diagram {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 8px;
+            padding: 32px;
+            margin: 24px 0;
+            overflow-x: auto;
+        }
+
+        .flow-diagram {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .flow-step {
+            background: rgba(0, 217, 146, 0.1);
+            border: 1px solid var(--emerald-green);
+            border-radius: 6px;
+            padding: 12px 20px;
+            font-size: 14px;
+            color: var(--snow-white);
+        }
+
+        .flow-arrow {
+            color: var(--emerald-green);
+            font-size: 20px;
+        }
+
+        /* Tabs within sections */
+        .subsection-tabs {
+            display: flex;
+            gap: 8px;
+            margin: 24px 0 16px;
+            border-bottom: 1px solid var(--warm-charcoal);
+        }
+
+        .subsection-tab {
+            background: transparent;
+            border: none;
+            color: var(--steel-slate);
+            padding: 8px 16px;
+            font-size: 14px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+        }
+
+        .subsection-tab.active {
+            color: var(--emerald-green);
+            border-bottom-color: var(--emerald-green);
+        }
+
+        .subsection-content {
+            display: none;
+        }
+
+        .subsection-content.active {
+            display: block;
+        }
+
+        /* Progress Bars */
+        .progress-bar {
+            background: var(--carbon-surface);
+            border: 1px solid var(--warm-charcoal);
+            border-radius: 4px;
+            height: 24px;
+            position: relative;
+            overflow: hidden;
+            margin: 8px 0;
+        }
+
+        .progress-fill {
+            background: linear-gradient(90deg, var(--emerald-green), var(--mint-green));
+            height: 100%;
+            transition: width 0.6s ease;
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .container {
+                padding: 0 16px;
+            }
+
+            h1 {
+                font-size: 32px;
+            }
+
+            h2 {
+                font-size: 28px;
+            }
+
+            .hero {
+                padding: 48px 0 32px;
+            }
+
+            .grid-2, .grid-3 {
+                grid-template-columns: 1fr;
+            }
+
+            .nav-tabs {
+                font-size: 13px;
+            }
+
+            .nav-tab {
+                padding: 10px 16px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Hero Section -->
+        <section class="hero">
+            <h1>Tundra × Ampere<br>Optimizing 35B MoE on RTX 3090</h1>
+            <p class="hero-subtitle">
+                How FROST quantization, intelligent VRAM packing, and speculative decoding achieve 
+                220+ tokens/second with a 262K context window on a single 24GB GPU
+            </p>
+            <div class="hardware-specs">
+                <div class="spec-badge"><strong>GPU:</strong> RTX 3090 (sm_86)</div>
+                <div class="spec-badge"><strong>VRAM:</strong> 24 GB GDDR6X</div>
+                <div class="spec-badge"><strong>Bandwidth:</strong> ~936 GB/s</div>
+                <div class="spec-badge"><strong>SM Count:</strong> 82 SMs</div>
+                <div class="spec-badge"><strong>Model:</strong> Qwen4-35B-A3B (MoE)</div>
+            </div>
+        </section>
+
+        <!-- Navigation -->
+        <nav class="nav-tabs">
+            <button class="nav-tab active" data-section="overview">Overview</button>
+            <button class="nav-tab" data-section="frost">FROST Format</button>
+            <button class="nav-tab" data-section="vram">VRAM Packing</button>
+            <button class="nav-tab" data-section="decoding">Speculative Decoding</button>
+            <button class="nav-tab" data-section="batching">Concurrency</button>
+        </nav>
+
+        <!-- Overview Section -->
+        <section id="overview" class="section active">
+            <h2>The Silicon Mismatch Problem</h2>
+            
+            <p>
+                Traditional GGUF quantization formats were designed for disk size reduction, not Ampere's 
+                Tensor Core architecture. When running 4-bit GGUF on RTX 3090, kernels must unpack weights 
+                to FP16 in registers before matrix multiplication — creating three critical bottlenecks:
+            </p>
+
+            <div class="grid-3">
+                <div class="card">
+                    <h4>Register Pressure</h4>
+                    <p>Extra registers for unpacking reduce warp occupancy or force spills to slow local memory.</p>
+                </div>
+                <div class="card">
+                    <h4>Memory Inflation</h4>
+                    <p>Intermediate FP16 weights inflate footprint before matrix ops, limiting reuse across prompt rows.</p>
+                </div>
+                <div class="card">
+                    <h4>Tensor Core Waste</h4>
+                    <p>Ampere's high-throughput INT8 Tensor Cores sit idle while the bulk of weights use FP16 paths.</p>
+                </div>
+            </div>
+
+            <h3>Tundra's Four Physical Constraints</h3>
+            
+            <div class="grid-2">
+                <div class="card highlight">
+                    <h4>1. Register File Utilization</h4>
+                    <p>65,536 registers per SM shared across warps. Kernels must stay ≤64 registers/thread to avoid spills.</p>
+                </div>
+                <div class="card highlight">
+                    <h4>2. 24 GB VRAM Budget</h4>
+                    <p>24,122 MB usable after overhead. Need 512 MB safety floor for transient allocations.</p>
+                </div>
+                <div class="card highlight">
+                    <h4>3. Quantization Fidelity</h4>
+                    <p>Not all bits are equal. Asymmetric packing (FROST3.5) targets critical paths selectively.</p>
+                </div>
+                <div class="card highlight">
+                    <h4>4. Memory Bandwidth Wall</h4>
+                    <p>Single-user decode is memory-bound (~172-181 tok/s). Speculative decoding fills idle compute.</p>
+                </div>
+            </div>
+
+            <div class="info-box">
+                <strong>The Solution:</strong> Tundra v0.3.0 introduces FROST (native bit-packed codebooks for Ampere INT8 Tensor Cores), 
+                intelligent VRAM tiering, DFlash-2 speculative drafting, and paged continuous batching — all co-designed for sm_86 architecture.
+            </div>
+        </section>
+
+        <!-- FROST Section -->
+        <section id="frost" class="section">
+            <h2>FROST: Native Codebooks for Ampere</h2>
+            
+            <p>
+                FROST is a clean-room GGUF weight format co-designed for Ampere's shared memory and K32 INT8 
+                Tensor Core instructions. It eliminates the unpack-to-FP16 detour by decoding codebook tables 
+                directly in fast on-chip shared memory.
+            </p>
+
+            <h3>Block Anatomy: 128 Weights Per Block</h3>
+            
+            <div class="diagram">
+                <div class="flow-diagram">
+                    <div class="flow-step">FP16 Scale<br>(2 bytes)</div>
+                    <span class="flow-arrow">→</span>
+                    <div class="flow-step">Codebook Indices<br>(8-10 bytes)</div>
+                    <span class="flow-arrow">→</span>
+                    <div class="flow-step">Weight Data<br>(48-64 bytes)</div>
+                </div>
+                <p style="text-align: center; margin-top: 20px; color: var(--steel-slate); font-size: 13px;">
+                    Sign bit in FP16 scale selects between two learned codebook banks
+                </p>
+            </div>
+
+            <h3>FROST Variants</h3>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Format</th>
+                        <th>Type ID</th>
+                        <th>Total Bytes</th>
+                        <th>Bits/Weight</th>
+                        <th>Use Case</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>FROST3</strong></td>
+                        <td>160</td>
+                        <td>60 B / 128 weights</td>
+                        <td>3.75 bpw</td>
+                        <td>Gate & Up projections (errors stay internal)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST4</strong></td>
+                        <td>161</td>
+                        <td>74 B / 128 weights</td>
+                        <td>4.625 bpw</td>
+                        <td>Down projection (direct residual impact)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST3.5</strong></td>
+                        <td>Mixed</td>
+                        <td>~4.04 bpw avg</td>
+                        <td>Asymmetric</td>
+                        <td>Production sweet spot (gate/up: FROST3, down: FROST4)</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <h3>Fidelity vs. Bit Budget: Real Results</h3>
+
+            <p>
+                Evaluated via teacher-forced full-vocabulary comparisons across 24,249 main token positions 
+                and 7,738 held-out positions against BF16 reference:
+            </p>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Quantization</th>
+                        <th>Size</th>
+                        <th>Main Flips</th>
+                        <th>Holdout Flips</th>
+                        <th>CVaR 1%</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>FROST4</strong></td>
+                        <td>20.46 GB</td>
+                        <td>94 (−25% vs IQ4_XS)</td>
+                        <td>17</td>
+                        <td>0.4259</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST3.5</strong></td>
+                        <td>18.28 GB</td>
+                        <td>162 (−35% vs IQ3_S)</td>
+                        <td>31</td>
+                        <td>0.4973</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST3</strong></td>
+                        <td>17.18 GB</td>
+                        <td>194</td>
+                        <td>39</td>
+                        <td>0.5535</td>
+                    </tr>
+                    <tr style="background: rgba(139, 148, 158, 0.05);">
+                        <td>UD-IQ4_XS (baseline)</td>
+                        <td>19.11 GB</td>
+                        <td>125</td>
+                        <td>22</td>
+                        <td>0.4761</td>
+                    </tr>
+                    <tr style="background: rgba(139, 148, 158, 0.05);">
+                        <td>IQ3_S / IQ3_XXS</td>
+                        <td>—</td>
+                        <td>248 / 305</td>
+                        <td>—</td>
+                        <td>—</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <div class="info-box">
+                <strong>Key Insight:</strong> FROST3.5 achieves 35% fewer confident token flips than IQ3_S while saving 
+                0.83 GB vs UD-IQ4_XS — the exact margin needed for full 262K context on a 24GB card.
+            </div>
+
+            <h3>On-Chip sm_86 Execution</h3>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h4>Shared Memory Decoding</h4>
+                    <p>Codebook tables decoded directly in fast on-chip shared memory — no FP16 register inflation.</p>
+                </div>
+                <div class="card">
+                    <h4>K32 INT8 Tensor Cores</h4>
+                    <p>Straight to Ampere's native K32 INT8 matrix instructions, fully utilizing high-throughput paths.</p>
+                </div>
+                <div class="card">
+                    <h4>16-Row Prompt Tiles</h4>
+                    <p>Same decoded weight tile reused twice during prefill, amortizing decode overhead across tokens.</p>
+                </div>
+                <div class="card">
+                    <h4>Zero Register Spills</h4>
+                    <p>Kernels stay ≤64 registers/thread with zero local-memory spills, preserving full warp residency.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- VRAM Packing Section -->
+        <section id="vram" class="section">
+            <h2>The 24 GB VRAM Packing Equation</h2>
+
+            <p>
+                A 24GB RTX 3090 provides ~24,122 MB usable VRAM after driver overhead. Tundra fits a 35B 
+                multimodal MoE model with zero SSD spill by placing every data structure on the tier matching 
+                its access pattern.
+            </p>
+
+            <h3>Three-Tier Memory Hierarchy</h3>
+
+            <div class="grid-3">
+                <div class="card highlight">
+                    <h4>GPU (GDDR6X, ~936 GB/s)</h4>
+                    <ul style="margin-left: 16px; font-size: 14px;">
+                        <li>All 10,240 routed experts</li>
+                        <li>Shared Q8_0 dense layers</li>
+                        <li>Active INT8 KV cache</li>
+                        <li>DFlash-2 drafter (~212 MB)</li>
+                    </ul>
+                </div>
+                <div class="card">
+                    <h4>Host RAM (Zero VRAM)</h4>
+                    <ul style="margin-left: 16px; font-size: 14px;">
+                        <li>10.73 GB IQ4_NL N-gram table</li>
+                        <li>Pinned KV archive slabs</li>
+                        <li>cudaHostAlloc buffers</li>
+                    </ul>
+                </div>
+                <div class="card">
+                    <h4>Host CPU (Zero VRAM)</h4>
+                    <ul style="margin-left: 16px; font-size: 14px;">
+                        <li>tundra-vision (mmproj-F16, ~858 MB)</li>
+                        <li>Median 1.15s per image encode</li>
+                        <li>Zero GPU memory footprint</li>
+                    </ul>
+                </div>
+            </div>
+
+            <h3>FROST Profile VRAM Budgets</h3>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Profile</th>
+                        <th>Shard Size</th>
+                        <th>Peak VRAM</th>
+                        <th>Free Headroom</th>
+                        <th>Max Context</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>FROST3</strong></td>
+                        <td>17.18 GB</td>
+                        <td>22,377 MB</td>
+                        <td>~1,745 MB</td>
+                        <td>262,144 tokens (INT8 KV)</td>
+                    </tr>
+                    <tr style="background: rgba(0, 217, 146, 0.05);">
+                        <td><strong>FROST3.5</strong></td>
+                        <td>18.28 GB</td>
+                        <td>23,553 MB</td>
+                        <td>~569 MB @ 262K</td>
+                        <td>262,144 tokens (full window)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST4 + Host-RAM KV</strong></td>
+                        <td>20.46 GB</td>
+                        <td>~23,366 MB</td>
+                        <td>~756 MB</td>
+                        <td>262,144 tokens (streamed)</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <h3>FROST4 Host-RAM Streaming Solution</h3>
+
+            <div class="warning-box">
+                <strong>The Problem:</strong> FROST4 + 131K-token KV entirely in VRAM peaks at 24,285 MB — 
+                only ~304 MB free, violating the 512 MB safety floor.
+            </div>
+
+            <div class="info-box">
+                <strong>Tundra's Solution:</strong> Keep all 10,240 experts pinned on GPU. Stream only older KV-cache pages 
+                between VRAM (~990 MB hot window) and 2.58 GB of cudaHostAlloc pinned host RAM. Result: full 262K context, 
+                ~756 MB free VRAM, 195-227 tok/s decode speed.
+            </div>
+
+            <h3>Pinned Host-RAM Conversation Archive</h3>
+
+            <p>
+                When multiple conversations alternate without enough VRAM for all inactive states, traditional engines 
+                either re-prefill (slow) or spill to SSD (storage wear). Tundra's <code>--kv-archive-gb</code> uses pinned 
+                host RAM:
+            </p>
+
+            <div class="grid-3">
+                <div class="metric-card">
+                    <div class="metric-value">60.4ms</div>
+                    <div class="metric-label">Park Time<br>(4,648 tokens)</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value">19.3ms</div>
+                    <div class="metric-label">Restore Time<br>(2.50ms DMA + 8.5ms rebuild)</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value">4.2×</div>
+                    <div class="metric-label">Speedup vs Cold Start<br>(0.909s → 0.215s TTFT)</div>
+                </div>
+            </div>
+
+            <h3>CPU Core Partitioning</h3>
+
+            <p>
+                On multi-worker workstations, Tundra automatically assigns non-overlapping CPU core sets to independent 
+                services while honoring container cpuset limits:
+            </p>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h4>Decode Speed</h4>
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: 55%;"></div>
+                    </div>
+                    <p style="font-size: 13px; color: var(--steel-slate); margin-top: 8px;">Without partitioning: 145 tok/s</p>
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: 100%;"></div>
+                    </div>
+                    <p style="font-size: 13px; color: var(--emerald-green); margin-top: 8px;">With partitioning: 263 tok/s (+81%)</p>
+                </div>
+                <div class="card">
+                    <h4>Prefill Speed</h4>
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: 52%;"></div>
+                    </div>
+                    <p style="font-size: 13px; color: var(--steel-slate); margin-top: 8px;">Without partitioning: 1,524 tok/s</p>
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: 100%;"></div>
+                    </div>
+                    <p style="font-size: 13px; color: var(--emerald-green); margin-top: 8px;">With partitioning: 2,930 tok/s (+92%)</p>
+                </div>
+            </div>
+
+            <div class="info-box">
+                <strong>Zero Disk Spill Discipline:</strong> Lock disk spill off (<code>--conversation-spill-mib 0</code>), 
+                force RAM N-gram tables (<code>--ple-io ram</code>), and run vision on CPU threads for deterministic 
+                millisecond-level latencies without flash wear.
+            </div>
+        </section>
+
+        <!-- Speculative Decoding Section -->
+        <section id="decoding" class="section">
+            <h2>Breaking the Memory-Bandwidth Wall</h2>
+
+            <p>
+                During single-user generation (batch=1), decoding one token requires streaming ~3 billion active 
+                weights from GDDR6X memory. On RTX 3090, this caps plain decode at ~172-181 tok/s while leaving 
+                Tensor Cores mostly idle. Speculative tree verification converts that idle compute into lossless speed.
+            </p>
+
+            <h3>DFlash-2 Linear Drafting</h3>
+
+            <div class="diagram">
+                <h4 style="color: var(--emerald-green); margin-top: 0;">Speculative Execution Flow</h4>
+                <div class="flow-diagram">
+                    <div class="flow-step">DFlash-2 Drafter<br>(212 MB)<br>Predicts token block</div>
+                    <span class="flow-arrow">→</span>
+                    <div class="flow-step">Full 35B Target<br>Verifies all drafted tokens<br>In single batched pass</div>
+                    <span class="flow-arrow">→</span>
+                    <div class="flow-step">Bit-for-bit identical<br>To greedy decoding<br>(T=0 verified)</div>
+                </div>
+            </div>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Model</th>
+                        <th>Plain Decode</th>
+                        <th>With DFlash-2 (T=0)</th>
+                        <th>With DFlash-2 (T=0.8)</th>
+                        <th>Speedup</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>FROST3.5</strong></td>
+                        <td>176.6 tok/s</td>
+                        <td>238.2 tok/s</td>
+                        <td>230.4 tok/s</td>
+                        <td style="color: var(--emerald-green);">+35%</td>
+                    </tr>
+                    <tr>
+                        <td><strong>FROST4</strong></td>
+                        <td>172.3 tok/s</td>
+                        <td>186.6 tok/s</td>
+                        <td>207.5 tok/s</td>
+                        <td style="color: var(--emerald-green);">+20%</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <h3>PASTree-16 Tree Speculation</h3>
+
+            <p>
+                Instead of guessing one linear chain (where a single wrong token throws away everything after it), 
+                PASTree-16 expands predictions into a 16-node probability tree and verifies all branches simultaneously:
+            </p>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h4>Average Accepted Tokens</h4>
+                    <div style="display: flex; align-items: center; gap: 16px; margin-top: 12px;">
+                        <div>
+                            <div style="font-size: 32px; font-weight: 700; color: var(--steel-slate);">τ = 3.10</div>
+                            <div style="font-size: 13px; color: var(--steel-slate);">Linear chain</div>
+                        </div>
+                        <span style="font-size: 24px; color: var(--emerald-green);">→</span>
+                        <div>
+                            <div style="font-size: 32px; font-weight: 700; color: var(--emerald-green);">τ = 3.43</div>
+                            <div style="font-size: 13px; color: var(--steel-slate);">PASTree-16</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <h4>Decode Speedup</h4>
+                    <div style="font-size: 32px; font-weight: 700; color: var(--emerald-green); margin-top: 12px;">+10.6%</div>
+                    <p style="font-size: 13px; color: var(--steel-slate);">Single-slot greedy decode</p>
+                    <div style="font-size: 32px; font-weight: 700; color: var(--emerald-green); margin-top: 16px;">+39.6%</div>
+                    <p style="font-size: 13px; color: var(--steel-slate);">Post-23K-prefill decode</p>
+                </div>
+            </div>
+
+            <h3>The Sampling Trap: Why top_k/top_p Cause Speed Cliffs</h3>
+
+            <div class="warning-box">
+                <strong>Critical Warning:</strong> Filtered sampling (T > 0 with top_k > 0, top_p < 1.0, or min_p > 0.0) 
+                breaks the fast GPU Gumbel-max sampler path in Tundra's sm_86 runner. The request silently drops into 
+                serial mode (~41 tok/s) — a <strong>4× throughput collapse</strong>.
+            </div>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Sampling Mode</th>
+                        <th>Sampler Path</th>
+                        <th>PASTree-16 Status</th>
+                        <th>Throughput</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr style="background: rgba(0, 217, 146, 0.05);">
+                        <td><strong>Greedy (T=0)</strong></td>
+                        <td>Fused GPU Gumbel-max in CUDA graph</td>
+                        <td>100% active</td>
+                        <td style="color: var(--emerald-green);">~157-167 tok/s</td>
+                    </tr>
+                    <tr style="background: rgba(0, 217, 146, 0.05);">
+                        <td><strong>Pure-Temp (T>0, top_k=0, top_p=1.0)</strong></td>
+                        <td>Fused GPU Gumbel-max in CUDA graph</td>
+                        <td>100% active</td>
+                        <td style="color: var(--emerald-green);">~157-167 tok/s</td>
+                    </tr>
+                    <tr style="background: rgba(255, 186, 0, 0.08);">
+                        <td><strong>Filtered (top_k>0 or top_p<1.0)</strong></td>
+                        <td>Fallback serial path</td>
+                        <td style="color: #ffba00;">Disabled (τ=1)</td>
+                        <td style="color: #ffba00;">~41 tok/s (−75%)</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <div class="info-box">
+                <strong>Best Practice:</strong> Use greedy decoding or pure-temperature sampling with top_k=0 and top_p=1.0 
+                to maintain full speculative decoding speed. Avoid filtered sampling unless absolutely necessary for quality.
+            </div>
+        </section>
+
+        <!-- Batching Section -->
+        <section id="batching" class="section">
+            <h2>The Concurrency Crossover</h2>
+
+            <p>
+                Speculative decoding accelerates one sequence by inventing draft tokens to fill idle Tensor Cores. 
+                But when 4, 8, or 16 real requests arrive simultaneously, actual user tokens already fill the compute. 
+                Tundra v0.3.0 adds paged Q8 KV continuous batching with automatic mode switching.
+            </p>
+
+            <h3>Head-to-Head Benchmark Results</h3>
+
+            <p style="font-size: 14px; color: var(--steel-slate);">
+                Muse-Glimmer-1.5-30B, Q8 KV, ~4.36K cached prefix + ~265 delta tokens, 192 output tokens, 
+                Greedy T=0 / Pure-Temp T=0.2
+            </p>
+
+            <div class="table-wrap"><table class="comparison-table">
+                <thead>
+                    <tr>
+                        <th>Mode</th>
+                        <th>N=4 Wall</th>
+                        <th>N=8 Wall</th>
+                        <th>N=16 Wall</th>
+                        <th>N=16 Agg Speed</th>
+                        <th>Min Free VRAM</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr style="background: rgba(0, 217, 146, 0.05);">
+                        <td><strong>p1 (PASTree-16)</strong></td>
+                        <td style="color: var(--emerald-green);"><strong>4.62s</strong></td>
+                        <td>9.16s</td>
+                        <td>18.38s</td>
+                        <td>167.2 tok/s</td>
+                        <td>5,260 MB</td>
+                    </tr>
+                    <tr>
+                        <td><strong>p8 (fast-prefill)</strong></td>
+                        <td>5.61s</td>
+                        <td style="color: var(--emerald-green);"><strong>7.08s</strong></td>
+                        <td>13.89s</td>
+                        <td>221.1 tok/s</td>
+                        <td>1,328 MB</td>
+                    </tr>
+                    <tr style="background: rgba(0, 217, 146, 0.05);">
+                        <td><strong>p16 (fast-prefill)</strong></td>
+                        <td>5.62s</td>
+                        <td>7.10s</td>
+                        <td style="color: var(--emerald-green);"><strong>10.04s</strong></td>
+                        <td style="color: var(--emerald-green);"><strong>306.1 tok/s</strong></td>
+                        <td style="color: var(--emerald-green);">1,322 MB</td>
+                    </tr>
+                    <tr style="background: rgba(255, 186, 0, 0.08);">
+                        <td><strong>p1 (fast-prefill)</strong></td>
+                        <td>4.68s</td>
+                        <td>8.65s</td>
+                        <td>17.19s</td>
+                        <td>178.7 tok/s</td>
+                        <td style="color: #ffba00;">290 MB (FAIL)</td>
+                    </tr>
+                </tbody>
+            </table></div>
+
+            <h3>Three Critical Engineering Lessons</h3>
+
+            <div class="grid-3">
+                <div class="card highlight">
+                    <h4>1. Crossover at N=4 to N=8</h4>
+                    <p>
+                        At N=4 (or interactive chat), single-slot PASTree-16 wins (4.62s vs 5.62s). By N=8, 
+                        paged batching overtakes tree speculation (7.08s vs 9.16s) and cuts p95 TTFT from 7.88s to 2.09s.
+                    </p>
+                </div>
+                <div class="card highlight">
+                    <h4>2. N=16 Dominance</h4>
+                    <p>
+                        At N=16, <code>--parallel 16 --fast-prefill</code> dominates every axis: 1.83× faster completion, 
+                        3.9× lower p95 TTFT, 1.83× higher aggregate throughput (306.1 tok/s), all while retaining 1,322 MB free VRAM.
+                    </p>
+                </div>
+                <div class="card highlight">
+                    <h4>3. Workspace Memory Trap</h4>
+                    <p>
+                        <code>--fast-prefill</code> allocates ~6.0 GB runtime workspace. Stacking it on <code>--parallel 1</code> 
+                        (with DFlash-2 + PASTree-16 buffers) drops free VRAM to 290 MB, violating the 512 MB safety floor.
+                    </p>
+                </div>
+            </div>
+
+            <h3>Mode Selection Guide</h3>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h4>Interactive Single-User Chat</h4>
+                    <div class="code-block">
+--parallel 1<br>
+# PASTree-16 tree speculation enabled<br>
+# Best for latency-sensitive interactive use
+                    </div>
+                    <p style="font-size: 13px; color: var(--steel-slate); margin-top: 12px;">
+                        Expected: ~4.6s batch completion, full speculative decoding speedup
+                    </p>
+                </div>
+                <div class="card">
+                    <h4>Parallel Agent Workloads (N≥8)</h4>
+                    <div class="code-block">
+--parallel 8 --fast-prefill<br>
+# Or --parallel 16 --fast-prefill for maximum throughput<br>
+# Paged Q8 KV continuous batching
+                    </div>
+                    <p style="font-size: 13px; color: var(--steel-slate); margin-top: 12px;">
+                        Expected: ~7-10s batch completion, 216-306 tok/s aggregate throughput
+                    </p>
+                </div>
+            </div>
+
+            <div class="warning-box">
+                <strong>Avoid:</strong> <code>--parallel 1 --fast-prefill</code> — DFlash-2/PASTree buffers plus fast-prefill 
+                workspace exceed the 512 MB safety floor (only 290 MB free). This configuration will fail under memory pressure.
+            </div>
+
+            <h3>Prefill Speed Comparison</h3>
+
+            <div class="grid-2">
+                <div class="metric-card">
+                    <div class="metric-value" style="font-size: 28px;">1,551 tok/s</div>
+                    <div class="metric-label">p16 fast-prefill OFF<br>(W4A8 path)</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value" style="font-size: 28px;">2,581 tok/s</div>
+                    <div class="metric-label">p16 fast-prefill ON<br>(INT8 Tensor Core prefill)</div>
+                </div>
+            </div>
+
+            <p style="text-align: center; color: var(--emerald-green); font-size: 14px; margin-top: 12px;">
+                1.66× speedup from INT8 Tensor Core prefill path
+            </p>
+        </section>
+    </div>
+
+    <script>
+        // Navigation tab switching
+        const navTabs = document.querySelectorAll('.nav-tab');
+        const sections = document.querySelectorAll('.section');
+
+        navTabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                const targetSection = tab.dataset.section;
+
+                // Update active tab
+                navTabs.forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+
+                // Show target section
+                sections.forEach(section => {
+                    section.classList.remove('active');
+                    if (section.id === targetSection) {
+                        section.classList.add('active');
+                    }
+                });
+
+                // Scroll to top of content area
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        });
+
+        // Keyboard navigation
+        document.addEventListener('keydown', (e) => {
+            if (e.key >= '1' && e.key <= '5') {
+                const tabIndex = parseInt(e.key) - 1;
+                if (navTabs[tabIndex]) {
+                    navTabs[tabIndex].click();
+                }
+            }
+        });
+
+        // Animate progress bars on section view
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const progressBars = entry.target.querySelectorAll('.progress-fill');
+                    progressBars.forEach(bar => {
+                        bar.style.width = bar.style.width; // Trigger reflow
+                    });
+                }
+            });
+        }, { threshold: 0.5 });
+
+        sections.forEach(section => observer.observe(section));
+    </script>
+</body>
+</html>

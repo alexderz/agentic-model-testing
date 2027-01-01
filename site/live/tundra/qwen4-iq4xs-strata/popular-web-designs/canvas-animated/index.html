@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
+<title>How Tundra Optimizes Ampere GPUs — RTX 3090 / sm_86</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#08090a;
+  --panel:#0f1011;
+  --surface:#191a1b;
+  --surface2:#28282c;
+  --text:#f7f8f8;
+  --text2:#d0d6e0;
+  --text3:#8a8f98;
+  --text4:#62666d;
+  --brand:#5e6ad2;
+  --accent:#7170ff;
+  --accent-hi:#828fff;
+  --green:#27a644;
+  --emerald:#10b981;
+  --red:#e5484d;
+  --amber:#f5a623;
+  --border:rgba(255,255,255,0.08);
+  --border-sub:rgba(255,255,255,0.05);
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono','Courier New',monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  background:var(--bg);
+  color:var(--text2);
+  font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  font-feature-settings:"cv01","ss03";
+  font-size:16px;
+  line-height:1.5;
+  overflow-x:clip;
+  -webkit-font-smoothing:antialiased;
+}
+::selection{background:rgba(113,112,255,.35);color:#fff}
+.mono{font-family:var(--mono)}
+a{color:var(--accent);text-decoration:none}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px;min-width:0}
+
+/* ---------- nav ---------- */
+nav{
+  position:sticky;top:0;z-index:50;
+  background:rgba(8,9,10,.82);
+  backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--border-sub);
+}
+.nav-inner{max-width:1120px;margin:0 auto;padding:0 24px;height:56px;display:flex;align-items:center;gap:20px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:590;font-size:14px;letter-spacing:-.2px;white-space:nowrap}
+.brand-dot{width:10px;height:10px;border-radius:3px;background:var(--accent);box-shadow:0 0 12px rgba(113,112,255,.8)}
+.nav-links{display:flex;gap:4px;margin-left:auto;overflow-x:auto;scrollbar-width:none;min-width:0}
+.nav-links::-webkit-scrollbar{display:none}
+.nav-links a{
+  color:var(--text3);font-size:13px;font-weight:510;padding:6px 10px;border-radius:6px;white-space:nowrap;
+  transition:color .15s,background .15s;
+}
+.nav-links a:hover{color:var(--text);background:rgba(255,255,255,.04)}
+.nav-links a.active{color:var(--text);background:rgba(255,255,255,.06)}
+
+/* ---------- hero ---------- */
+.hero{position:relative;padding:96px 0 72px;overflow:hidden}
+.hero::before{
+  content:"";position:absolute;inset:-40% -20% auto;height:120%;
+  background:radial-gradient(600px 320px at 70% 20%,rgba(94,106,210,.16),transparent 70%),
+             radial-gradient(500px 300px at 20% 60%,rgba(113,112,255,.08),transparent 70%);
+  pointer-events:none;
+}
+.hero-grid{position:relative;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:48px;align-items:center}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:8px;
+  font-family:var(--mono);font-size:12px;color:var(--accent-hi);
+  border:1px solid rgba(113,112,255,.35);background:rgba(113,112,255,.08);
+  padding:4px 12px;border-radius:9999px;margin-bottom:24px;letter-spacing:.4px;
+}
+h1{
+  color:var(--text);font-size:clamp(34px,5vw,58px);font-weight:590;
+  line-height:1.04;letter-spacing:-1.3px;margin-bottom:20px;
+}
+h1 .hl{color:var(--accent-hi)}
+.hero-sub{font-size:17px;line-height:1.6;color:var(--text3);max-width:56ch;font-weight:400;letter-spacing:-.1px}
+.hero-sub b{color:var(--text2);font-weight:510}
+.stat-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:36px}
+.stat{
+  background:rgba(255,255,255,.02);border:1px solid var(--border-sub);border-radius:8px;padding:14px 16px;
+  transition:border-color .2s, background .2s;
+}
+.stat:hover{border-color:var(--border);background:rgba(255,255,255,.04)}
+.stat .v{color:var(--text);font-size:clamp(20px,2.4vw,26px);font-weight:590;letter-spacing:-.6px;font-family:var(--mono)}
+.stat .v small{font-size:.55em;color:var(--text3);font-weight:400}
+.stat .l{font-size:12px;color:var(--text4);margin-top:4px;line-height:1.35}
+
+/* GPU die */
+.die-card{
+  background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,.01));
+  border:1px solid var(--border);border-radius:12px;padding:20px;
+}
+.die-card h3{color:var(--text);font-size:14px;font-weight:590;letter-spacing:-.2px;margin-bottom:2px}
+.die-card .cap{font-size:12px;color:var(--text4);font-family:var(--mono);margin-bottom:14px}
+.die{width:100%;height:auto;display:block}
+.sm-cell{fill:rgba(113,112,255,.14);stroke:rgba(113,112,255,.25);stroke-width:.5;rx:1.5}
+.sm-cell.pulse{animation:smpulse 3.2s ease-in-out infinite}
+@keyframes smpulse{
+  0%,100%{fill:rgba(113,112,255,.12)}
+  50%{fill:rgba(113,112,255,.5)}
+}
+.die-legend{display:flex;gap:16px;margin-top:12px;flex-wrap:wrap}
+.die-legend span{font-size:11px;color:var(--text4);font-family:var(--mono);display:inline-flex;align-items:center;gap:6px}
+.swatch{width:10px;height:10px;border-radius:2px;display:inline-block}
+
+/* ---------- sections ---------- */
+section{padding:88px 0;min-width:0}
+section + section{border-top:1px solid var(--border-sub)}
+.kicker{font-family:var(--mono);font-size:12px;color:var(--accent);letter-spacing:1.2px;text-transform:uppercase;margin-bottom:12px}
+h2{color:var(--text);font-size:clamp(26px,3.4vw,38px);font-weight:590;letter-spacing:-.8px;line-height:1.12;margin-bottom:14px;max-width:26ch}
+.lede{font-size:16px;color:var(--text3);max-width:70ch;line-height:1.65;margin-bottom:40px}
+.lede b,.card p b{color:var(--text2);font-weight:510}
+h3.card-title{color:var(--text);font-size:17px;font-weight:590;letter-spacing:-.25px;margin-bottom:6px}
+.card p{font-size:14px;color:var(--text3);line-height:1.6}
+
+/* reveal-on-scroll */
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .7s cubic-bezier(.2,.6,.2,1),transform .7s cubic-bezier(.2,.6,.2,1)}
+.reveal.in{opacity:1;transform:none}
+.reveal.d1{transition-delay:.08s}.reveal.d2{transition-delay:.16s}.reveal.d3{transition-delay:.24s}
+
+/* cards */
+.card{
+  background:rgba(255,255,255,.02);border:1px solid var(--border-sub);border-radius:12px;padding:22px;min-width:0;
+}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+
+/* pills / buttons */
+.pill-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.tab{
+  font-family:var(--mono);font-size:12px;color:var(--text3);
+  background:rgba(255,255,255,.02);border:1px solid var(--border-sub);
+  padding:7px 14px;border-radius:6px;cursor:pointer;transition:all .18s;letter-spacing:.2px;
+}
+.tab:hover{color:var(--text);border-color:var(--border)}
+.tab.active{color:#fff;background:var(--brand);border-color:var(--brand);box-shadow:0 0 18px rgba(94,106,210,.35)}
+.tab.danger.active{background:#7a2b2d;border-color:var(--red)}
+
+/* ---------- pipeline ---------- */
+.pipeline{display:flex;flex-direction:column;gap:22px}
+.lane{border:1px solid var(--border-sub);border-radius:12px;padding:18px 18px 22px;background:rgba(255,255,255,.015);position:relative;overflow:hidden}
+.lane.bad{border-color:rgba(229,72,77,.3)}
+.lane.good{border-color:rgba(39,166,68,.3)}
+.lane-head{display:flex;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap}
+.lane-head .tag{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:4px}
+.tag.bad{background:rgba(229,72,77,.12);color:#ff8b8e;border:1px solid rgba(229,72,77,.3)}
+.tag.good{background:rgba(39,166,68,.12);color:#5dd48a;border:1px solid rgba(39,166,68,.3)}
+.lane-head h3{font-size:16px;color:var(--text);font-weight:590;letter-spacing:-.2px}
+.lane p{font-size:13px;color:var(--text3);margin-bottom:16px;max-width:80ch}
+.flow{display:flex;align-items:stretch;gap:0;min-width:0}
+.flow .node{
+  flex:1;min-width:0;background:rgba(255,255,255,.03);border:1px solid var(--border-sub);
+  border-radius:8px;padding:10px 12px;text-align:center;position:relative;
+}
+.flow .node .t{font-size:12.5px;font-weight:510;color:var(--text);line-height:1.3}
+.flow .node .s{font-size:11px;color:var(--text4);font-family:var(--mono);margin-top:3px;line-height:1.35}
+.flow .node.waste{border-color:rgba(229,72,77,.4);background:rgba(229,72,77,.06)}
+.flow .node.win{border-color:rgba(39,166,68,.4);background:rgba(39,166,68,.06)}
+.flow .arrow{align-self:center;flex:0 0 26px;text-align:center;color:var(--text4);font-size:15px}
+.flow .node .penalty{
+  position:absolute;top:-9px;right:-5px;font-size:10px;font-family:var(--mono);
+  background:#3a1d1e;color:#ff8b8e;border:1px solid rgba(229,72,77,.45);
+  padding:1px 6px;border-radius:4px;opacity:0;transform:translateY(4px);transition:all .4s .9s;
+}
+.lane.in .flow .node .penalty{opacity:1;transform:none}
+.token-dot{
+  position:absolute;top:50%;width:7px;height:7px;border-radius:50%;
+  background:var(--accent);box-shadow:0 0 10px rgba(113,112,255,.9);
+  animation:travel 3.4s linear infinite;pointer-events:none;
+}
+.lane.good .token-dot{background:var(--emerald);box-shadow:0 0 10px rgba(16,185,129,.9)}
+@keyframes travel{
+  0%{left:2%;opacity:0}
+  6%{opacity:1}
+  94%{opacity:1}
+  100%{left:97%;opacity:0}
+}
+.flow{position:relative}
+.lane .flow-wrap{position:relative}
+
+/* ---------- block anatomy ---------- */
+.anatomy-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+.cellgrid{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px}
+.wcell{
+  aspect-ratio:1;border-radius:2px;background:rgba(113,112,255,.16);
+  border:1px solid rgba(113,112,255,.22);
+  opacity:0;transform:scale(.4);transition:opacity .3s,transform .3s;
+}
+.cellgrid.in .wcell{opacity:1;transform:none}
+.wcell.b{background:rgba(113,112,255,.34)}
+.wcell.g{background:rgba(94,106,210,.5);border-color:rgba(130,143,255,.5)}
+.bytebar{display:flex;height:34px;border-radius:8px;overflow:hidden;border:1px solid var(--border);margin:10px 0 6px}
+.bytebar div{
+  display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;color:#fff;
+  width:0;transition:width .9s cubic-bezier(.2,.6,.2,1);white-space:nowrap;overflow:hidden;
+}
+.bytebar.in div{width:var(--w)}
+.bb-scale{background:#4a55c9}
+.bb-table{background:#7170ff}
+.bb-idx{background:#2c3350}
+.bb-raw{background:#3b7a5e}
+.legend-row{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+.legend-row span{font-size:12px;color:var(--text3);font-family:var(--mono);display:inline-flex;align-items:center;gap:6px}
+.bpw-badge{
+  display:inline-flex;align-items:baseline;gap:6px;margin-top:16px;
+  font-family:var(--mono);color:var(--accent-hi);
+}
+.bpw-badge .big{font-size:30px;font-weight:500;letter-spacing:-1px}
+.bpw-badge .sm{font-size:12px;color:var(--text4)}
+.frost35-note{
+  margin-top:18px;border:1px dashed rgba(113,112,255,.35);border-radius:10px;padding:14px 16px;
+  background:rgba(113,112,255,.05);font-size:13px;color:var(--text2);line-height:1.6;
+}
+.frost35-note b{color:var(--accent-hi);font-weight:510}
+.proj-map{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.proj{
+  flex:1;min-width:90px;text-align:center;border-radius:8px;padding:10px 6px;font-family:var(--mono);font-size:12px;
+  border:1px solid var(--border);
+}
+.proj .pn{font-size:11px;color:var(--text4);margin-top:2px}
+.proj.p3{background:rgba(94,106,210,.15);border-color:rgba(94,106,210,.4);color:#aab2ff}
+.proj.p4{background:rgba(16,185,129,.1);border-color:rgba(16,185,129,.4);color:#5dd48a}
+
+/* ---------- fidelity chart ---------- */
+.chart{display:flex;flex-direction:column;gap:12px}
+.crow{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr) 84px;gap:12px;align-items:center}
+.crow .name{font-size:13px;color:var(--text2);font-family:var(--mono);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crow .track{height:22px;background:rgba(255,255,255,.03);border-radius:5px;overflow:hidden;position:relative}
+.crow .fill{
+  height:100%;width:0;border-radius:5px 0 0 5px;
+  background:linear-gradient(90deg,rgba(94,106,210,.75),rgba(113,112,255,.9));
+  transition:width 1s cubic-bezier(.2,.6,.2,1);
+}
+.crow.best .fill{background:linear-gradient(90deg,#1f8a5b,#27c46f)}
+.crow.worst .fill{background:linear-gradient(90deg,#8a2f32,#c9484c)}
+.chart.in .crow .fill{width:var(--w)}
+.crow .val{font-family:var(--mono);font-size:13px;color:var(--text);white-space:nowrap}
+.crow .val small{color:var(--text4)}
+.chart-note{font-size:13px;color:var(--text4);margin-top:14px;line-height:1.6}
+.chart-note b{color:var(--text2);font-weight:510}
+
+/* ---------- VRAM ---------- */
+.vram-bar-wrap{margin:6px 0 8px}
+.vram-scale{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--text4);margin-bottom:6px}
+.vram-bar{
+  position:relative;height:44px;border:1px solid var(--border);border-radius:9px;overflow:hidden;
+  background:rgba(255,255,255,.02);
+}
+.vseg{
+  position:absolute;top:0;bottom:0;left:0;width:0;
+  transition:width .9s cubic-bezier(.2,.6,.2,1),background .4s;
+  display:flex;align-items:center;padding-left:10px;
+  font-family:var(--mono);font-size:11px;color:#fff;white-space:nowrap;overflow:hidden;
+}
+.vseg.model{background:linear-gradient(90deg,#3b4390,#5e6ad2)}
+.vseg.kv{background:linear-gradient(90deg,#256a52,#2f9d77)}
+.vseg.other{background:#3a3f52}
+.vseg.over{background:linear-gradient(90deg,#8a2f32,#c9484c)}
+.floor-line{
+  position:absolute;top:-6px;bottom:-6px;width:2px;background:var(--amber);z-index:3;
+  box-shadow:0 0 8px rgba(245,166,35,.7);
+}
+.floor-line::after{
+  content:"512 MB floor";position:absolute;top:-20px;left:-34px;font-family:var(--mono);font-size:10px;color:var(--amber);white-space:nowrap;
+}
+.vram-meta{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px}
+.vstat{font-family:var(--mono)}
+.vstat .n{font-size:20px;color:var(--text);font-weight:500;letter-spacing:-.4px}
+.vstat .n.ok{color:#5dd48a}
+.vstat .n.bad{color:#ff8b8e}
+.vstat .k{font-size:11px;color:var(--text4);margin-top:2px}
+.tier-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:28px}
+.tier{border-radius:12px;padding:18px;border:1px solid var(--border-sub);background:rgba(255,255,255,.02);position:relative;overflow:hidden}
+.tier::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:var(--tier-c,var(--accent))}
+.tier .tt{font-family:var(--mono);font-size:11px;color:var(--tier-c,var(--accent));letter-spacing:.6px;text-transform:uppercase}
+.tier h4{color:var(--text);font-size:15px;font-weight:590;margin:8px 0 4px;letter-spacing:-.2px}
+.tier p{font-size:12.5px;color:var(--text3);line-height:1.55}
+.tier .bw{font-family:var(--mono);font-size:11px;color:var(--text4);margin-top:10px}
+
+/* ---------- speculative ---------- */
+.spec-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.spec-stage{
+  border:1px solid var(--border-sub);border-radius:12px;padding:20px;background:rgba(255,255,255,.015);
+  display:flex;flex-direction:column;gap:14px;min-height:320px;
+}
+.spec-row{display:flex;align-items:center;gap:12px}
+.spec-box{
+  border:1px solid var(--border);border-radius:8px;padding:10px 14px;background:rgba(255,255,255,.03);
+  font-family:var(--mono);font-size:12px;color:var(--text2);white-space:nowrap;
+}
+.spec-box.drafter{border-color:rgba(113,112,255,.4);color:#aab2ff}
+.spec-box.target{border-color:rgba(16,185,129,.4);color:#5dd48a}
+.token-chip{
+  display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:26px;padding:0 6px;
+  border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,.03);
+  font-family:var(--mono);font-size:11px;color:var(--text3);
+  opacity:0;transform:translateY(8px) scale(.8);transition:all .3s cubic-bezier(.2,.6,.2,1);
+}
+.token-chip.show{opacity:1;transform:none}
+.token-chip.accept{border-color:rgba(39,166,68,.5);background:rgba(39,166,68,.12);color:#5dd48a}
+.token-chip.reject{border-color:rgba(229,72,77,.5);background:rgba(229,72,77,.1);color:#ff8b8e;text-decoration:line-through}
+.spec-track{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-height:30px}
+.spec-status{font-family:var(--mono);font-size:12px;color:var(--text4);margin-top:auto}
+.spec-status b{color:var(--accent-hi);font-weight:500}
+.tok-counter{display:flex;align-items:baseline;gap:10px;margin-top:6px}
+.tok-counter .n{font-family:var(--mono);font-size:38px;color:var(--text);font-weight:500;letter-spacing:-1.5px;transition:color .3s}
+.tok-counter .u{font-size:13px;color:var(--text4);font-family:var(--mono)}
+.tok-counter .u.up{color:#5dd48a}
+.trap-panel{border:1px solid var(--border-sub);border-radius:12px;padding:20px;background:rgba(255,255,255,.015)}
+.trap-panel h4{color:var(--text);font-size:15px;font-weight:590;margin-bottom:10px;letter-spacing:-.2px}
+.trap-result{
+  margin-top:14px;border-radius:10px;padding:14px 16px;border:1px solid var(--border);
+  font-family:var(--mono);font-size:12.5px;line-height:1.7;transition:all .35s;
+}
+.trap-result.graph{border-color:rgba(39,166,68,.4);background:rgba(39,166,68,.07);color:#9fe0bb}
+.trap-result.serial{border-color:rgba(229,72,77,.45);background:rgba(229,72,77,.07);color:#ffb1b3}
+.trap-result .big{font-size:22px;font-weight:500;display:block;margin-top:4px;letter-spacing:-.5px}
+
+/* ---------- crossover ---------- */
+.x-table{width:100%;border-collapse:collapse;font-size:13px}
+.x-table th{
+  font-family:var(--mono);font-size:11px;color:var(--text4);text-align:left;font-weight:400;
+  padding:10px 12px;border-bottom:1px solid var(--border);letter-spacing:.4px;text-transform:uppercase;
+}
+.x-table td{padding:11px 12px;border-bottom:1px solid var(--border-sub);color:var(--text2);font-family:var(--mono);font-size:12.5px}
+.x-table tr td:first-child{color:var(--text);font-weight:500}
+.x-table .win{color:#5dd48a}
+.x-table .lose{color:#ff8b8e}
+.x-table tr:hover td{background:rgba(255,255,255,.02)}
+.xscroll{overflow-x:auto;border:1px solid var(--border-sub);border-radius:12px;background:rgba(255,255,255,.015)}
+.xscroll table{min-width:640px}
+.wallchart{display:flex;flex-direction:column;gap:14px;margin-top:26px}
+.wall-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;align-items:center}
+.wall-row .nl{font-family:var(--mono);font-size:13px;color:var(--text3);text-align:right}
+.wall-bars{display:flex;flex-direction:column;gap:5px}
+.wbar{display:block}
+.wbar .fill{
+  display:block;height:18px;width:0;border-radius:5px;transition:width 1s cubic-bezier(.2,.6,.2,1);
+  background:linear-gradient(90deg,rgba(94,106,210,.7),rgba(113,112,255,.85));
+}
+.wbar.alt .fill{background:linear-gradient(90deg,#1f8a5b,#27c46f)}
+.wallchart.in .wbar .fill{width:var(--w)}
+.wbar .lbl{display:block;font-family:var(--mono);font-size:11.5px;color:var(--text3);margin-top:3px}
+.lesson-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:26px}
+.lesson{border:1px solid var(--border-sub);border-radius:12px;padding:18px;background:rgba(255,255,255,.02)}
+.lesson .num{
+  font-family:var(--mono);font-size:11px;color:var(--accent-hi);border:1px solid rgba(113,112,255,.35);
+  width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;
+}
+.lesson h4{color:var(--text);font-size:14.5px;font-weight:590;margin-bottom:6px;letter-spacing:-.15px}
+.lesson p{font-size:12.5px;color:var(--text3);line-height:1.6}
+.lesson p b{color:var(--text2);font-weight:510}
+
+/* ---------- host discipline ---------- */
+.host-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.delta-card{border:1px solid var(--border-sub);border-radius:12px;padding:20px;background:rgba(255,255,255,.02)}
+.delta-card .lab{font-family:var(--mono);font-size:11px;color:var(--text4);text-transform:uppercase;letter-spacing:.6px}
+.delta-flow{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+.delta-val{font-family:var(--mono);font-size:24px;font-weight:500;letter-spacing:-.6px}
+.delta-val.from{color:var(--text4)}
+.delta-val.to{color:#5dd48a}
+.delta-arrow{color:var(--text4);font-size:18px}
+.delta-pct{font-family:var(--mono);font-size:12px;color:var(--accent-hi);background:rgba(113,112,255,.1);border:1px solid rgba(113,112,255,.3);padding:2px 8px;border-radius:9999px}
+.spill-list{list-style:none;display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.spill-list li{
+  display:flex;gap:10px;align-items:flex-start;font-size:13.5px;color:var(--text2);line-height:1.55;
+}
+.spill-list .chk{
+  flex:0 0 18px;height:18px;border-radius:5px;margin-top:1px;
+  border:1px solid rgba(39,166,68,.5);background:rgba(39,166,68,.12);color:#5dd48a;
+  display:inline-flex;align-items:center;justify-content:center;font-size:11px;
+}
+.spill-list code{font-family:var(--mono);font-size:12px;color:var(--accent-hi);background:rgba(113,112,255,.08);padding:1px 6px;border-radius:4px}
+
+/* footer */
+footer{border-top:1px solid var(--border-sub);padding:36px 0 48px}
+footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer p{font-size:12px;color:var(--text4);font-family:var(--mono);line-height:1.7}
+
+/* ---------- responsive ---------- */
+@media (max-width:900px){
+  .hero-grid{grid-template-columns:1fr}
+  .stat-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .anatomy-grid,.spec-grid{grid-template-columns:1fr}
+  .tier-cards,.lesson-cards{grid-template-columns:1fr}
+  .grid-3{grid-template-columns:1fr 1fr}
+  .host-grid{grid-template-columns:1fr}
+  .flow{flex-direction:column}
+  .flow .arrow{flex:0 0 22px;transform:rotate(90deg)}
+  section{padding:64px 0}
+}
+@media (max-width:600px){
+  .wrap{padding:0 16px}
+  .nav-inner{padding:0 16px}
+  .grid-2,.grid-3{grid-template-columns:1fr}
+  .stat-row{grid-template-columns:1fr 1fr}
+  .crow{grid-template-columns:minmax(84px,110px) minmax(0,1fr) 72px;gap:8px}
+  .crow .name{font-size:11px}
+  .crow .val{font-size:11px;white-space:normal;overflow-wrap:anywhere}
+  .cellgrid{grid-template-columns:repeat(8,minmax(0,1fr))}
+  h2{max-width:none}
+  .hero{padding:64px 0 48px}
+  .flow .node .t{font-size:11.5px}
+  .vram-meta{gap:12px}
+  .vstat .n{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;transition-duration:.001s !important}
+  html{scroll-behavior:auto}
+  .reveal{opacity:1;transform:none}
+}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <div class="brand"><span class="brand-dot"></span>Tundra&nbsp;×&nbsp;RTX&nbsp;3090</div>
+    <div class="nav-links" id="navLinks">
+      <a href="#silicon">Silicon</a>
+      <a href="#frost">FROST</a>
+      <a href="#fidelity">Fidelity</a>
+      <a href="#vram">24 GB</a>
+      <a href="#speculative">Speculative</a>
+      <a href="#crossover">Crossover</a>
+      <a href="#host">Host</a>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ HERO ============ -->
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow reveal">v0.3.0 · sm_86 · Qwen4-35B-A3B</span>
+      <h1 class="reveal d1">A 35B MoE model,<br><span class="hl">220+ tok/s</span> on one<br>24 GB RTX 3090.</h1>
+      <p class="hero-sub reveal d2">Not one trick — a <b>tightly coupled vertical stack</b> built around four physical constraints of Ampere silicon: register-file &amp; Tensor Core utilization, the 24 GB VRAM packing budget, quantization fidelity per bit, and the crossover between <b>memory-bound single-user decoding</b> and <b>compute-bound concurrent batching</b>.</p>
+      <div class="stat-row reveal d3">
+        <div class="stat"><div class="v"><span data-count="10240">0</span></div><div class="l">routed experts<br>(40 layers × 256)</div></div>
+        <div class="stat"><div class="v"><span data-count="262144">0</span><small> tok</small></div><div class="l">context window,<br>all-VRAM KV cache</div></div>
+        <div class="stat"><div class="v"><span data-count="936">0</span><small> GB/s</small></div><div class="l">GDDR6X<br>bandwidth</div></div>
+        <div class="stat"><div class="v"><span data-count="82">0</span></div><div class="l">streaming<br>multiprocessors</div></div>
+      </div>
+    </div>
+    <div class="die-card reveal d2">
+      <h3>GA102 · sm_86 profile</h3>
+      <div class="cap">82 SMs · 65,536 regs / SM · INT8 Tensor Cores</div>
+      <svg class="die" viewBox="0 0 200 130" role="img" aria-label="GPU die with 82 streaming multiprocessors">
+        <rect x="2" y="2" width="196" height="126" rx="6" fill="rgba(255,255,255,.02)" stroke="rgba(255,255,255,.1)"/>
+        <g id="smGrid"></g>
+        <text x="100" y="70" text-anchor="middle" fill="#8a8f98" font-size="7" font-family="JetBrains Mono, monospace">≤ 64 regs / thread</text>
+        <text x="100" y="80" text-anchor="middle" fill="#62666d" font-size="6" font-family="JetBrains Mono, monospace">zero local-memory spills</text>
+      </svg>
+      <div class="die-legend">
+        <span><span class="swatch" style="background:rgba(113,112,255,.5)"></span>SM · pulsing = active warps</span>
+        <span><span class="swatch" style="background:#3a3f52"></span>K32 INT8 tensor path</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ============ 1. SILICON MISMATCH ============ -->
+<section id="silicon">
+  <div class="wrap">
+    <div class="kicker reveal">01 · The silicon mismatch</div>
+    <h2 class="reveal">Why traditional 4-bit GGUF wastes Ampere hardware</h2>
+    <p class="lede reveal d1">Ampere gives kernels <b>high-throughput native INT8 Tensor Core instructions</b> and a fixed register file of 65,536 registers per SM. Conventional 3/4-bit GGUF formats were built to shrink files on disk — not to feed those cores. Every weight takes an unpack-to-FP16 detour that pays <b>three penalties at once</b>.</p>
+
+    <div class="pipeline">
+      <div class="lane bad reveal" id="laneGGUF">
+        <div class="lane-head"><span class="tag bad">GGUF path</span><h3>Packed low-bit → unpack → FP16 detour</h3></div>
+        <p>Reads packed weights from GDDR6X, dequantizes every weight into FP16 inside registers, then runs FP16 matrix math — burning registers, inflating intermediates, and leaving the INT8 pipeline idle.</p>
+        <div class="flow-wrap">
+          <div class="flow">
+            <div class="node"><div class="t">GDDR6X</div><div class="s">packed 3/4-bit weights</div></div>
+            <div class="arrow">→</div>
+            <div class="node waste"><span class="penalty">+regs +ops</span><div class="t">Unpack → FP16</div><div class="s">per inner-loop tile</div></div>
+            <div class="arrow">→</div>
+            <div class="node waste"><span class="penalty">occupancy risk</span><div class="t">FP16 registers</div><div class="s">&gt;64 regs → spills</div></div>
+            <div class="arrow">→</div>
+            <div class="node"><div class="t">FP16 math</div><div class="s">INT8 cores unused</div></div>
+          </div>
+          <span class="token-dot" style="animation-delay:0s"></span>
+        </div>
+      </div>
+
+      <div class="lane good reveal d1" id="laneFROST">
+        <div class="lane-head"><span class="tag good">FROST path</span><h3>Codebooks decoded on-chip → INT8 Tensor Cores</h3></div>
+        <p>Tundra's CUDA kernels decode compact codebook tables directly in fast on-chip <b>shared memory</b> — no FP16 inflation — and feed Ampere's <b>K32 INT8 Tensor Core</b> instructions straight through, at ≤ 64 registers per thread.</p>
+        <div class="flow-wrap">
+          <div class="flow">
+            <div class="node"><div class="t">GDDR6X</div><div class="s">codebook indices</div></div>
+            <div class="arrow">→</div>
+            <div class="node win"><div class="t">Shared memory</div><div class="s">on-chip codebook decode</div></div>
+            <div class="arrow">→</div>
+            <div class="node win"><div class="t">K32 INT8 MMA</div><div class="s">native Tensor Cores</div></div>
+            <div class="arrow">→</div>
+            <div class="node win"><div class="t">Full warp residency</div><div class="s">0 spills · 16-row tile reuse</div></div>
+          </div>
+          <span class="token-dot" style="animation-delay:1.7s"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2. FROST ============ -->
+<section id="frost">
+  <div class="wrap">
+    <div class="kicker reveal">02 · FROST format</div>
+    <h2 class="reveal">Native bit-packed codebooks, built for INT8 lanes</h2>
+    <p class="lede reveal d1">Shared dense layers stay at high precision <b>Q8_0</b>. The <b>10,240 routed experts</b> — which dominate the footprint — are compressed into FROST blocks: <b>128 weights = 16 groups of 8</b>, each block carrying one FP16 scale whose <b>sign bit selects a learned codebook bank</b>.</p>
+
+    <div class="anatomy-grid">
+      <div class="card reveal">
+        <h3 class="card-title">Block anatomy · 128 weights</h3>
+        <p style="margin-bottom:14px">Each cell is one weight; brighter groups mark the 16 sub-blocks whose 5-bit (FROST3) or 4-bit (FROST4) table indices live in a separate codebook table.</p>
+        <div class="cellgrid" id="cellGrid" aria-label="128 weight cells in 16 groups of 8"></div>
+        <div class="legend-row" style="margin-top:12px">
+          <span><span class="swatch" style="background:rgba(94,106,210,.5)"></span>group boundary (every 8 weights)</span>
+        </div>
+      </div>
+
+      <div class="card reveal d1">
+        <h3 class="card-title">Byte budget per 128-weight block</h3>
+        <div class="pill-row" style="margin-top:12px">
+          <button class="tab active" data-frost="f3">FROST3 · type 160</button>
+          <button class="tab" data-frost="f4">FROST4 · type 161</button>
+        </div>
+        <div class="bytebar" id="bytebar">
+          <div class="bb-scale" style="--w:8%"></div>
+          <div class="bb-table" style="--w:25%"></div>
+          <div class="bb-idx" style="--w:67%"></div>
+        </div>
+        <div class="legend-row" id="byteLegend">
+          <span><span class="swatch bb-scale"></span>2 B FP16 scale</span>
+          <span><span class="swatch bb-table"></span>10 B group table</span>
+          <span><span class="swatch bb-idx"></span>48 B weight indices</span>
+        </div>
+        <div class="bpw-badge"><span class="big" id="bpwNum">3.75</span><span class="sm">bits / weight · <span id="bpwTotal">60 B</span> per block</span></div>
+        <div class="frost35-note" id="frost35Note" hidden>
+          <b>FROST3.5 (~4.04 bpw):</b> asymmetric packing — errors in <b>gate/up</b> stay inside the expert's nonlinear activation, but <b>down</b> adds output straight into the residual stream. Spending +0.875 bpw only on <b>down</b> recovers disproportionate accuracy for ~0.29 bpw average.
+          <div class="proj-map">
+            <div class="proj p3">gate<div class="pn">FROST3 · 3.75 bpw</div></div>
+            <div class="proj p3">up<div class="pn">FROST3 · 3.75 bpw</div></div>
+            <div class="proj p4">down<div class="pn">FROST4 · 4.625 bpw</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3. FIDELITY ============ -->
+<section id="fidelity">
+  <div class="wrap">
+    <div class="kicker reveal">03 · Worked example 1</div>
+    <h2 class="reveal">Bit-width misleads. Learned codebooks don't.</h2>
+    <p class="lede reveal d1">Measured against a BF16 reference over <b>24,249 main + 7,738 holdout token positions</b> with teacher-forced full-vocabulary comparisons. Below: <b>1-nat strong disagreements</b> on the main set — confident token flips the BF16 model would have won by ≥ e×.</p>
+
+    <div class="card reveal">
+      <div class="pill-row">
+        <button class="tab active" data-metric="flips">Strong flips (main set)</button>
+        <button class="tab" data-metric="cvar">CVaR 1% tail drift (main set)</button>
+        <button class="tab" data-metric="shard">Main shard size</button>
+      </div>
+      <div class="chart" id="fidChart"></div>
+      <p class="chart-note" id="fidNote"></p>
+    </div>
+
+    <div class="grid-3" style="margin-top:16px">
+      <div class="card reveal"><h3 class="card-title">Mean TV distance</h3><p>Average probability shift across the <b>entire vocabulary</b> at every position. FROST4: 0.03309 vs IQ4_XS 0.03637.</p></div>
+      <div class="card reveal d1"><h3 class="card-title">CVaR 1%</h3><p>Average TV across only the <b>worst 1%</b> of positions — exposing catastrophic outlier drift averages hide.</p></div>
+      <div class="card reveal d2"><h3 class="card-title">Strong flips</h3><p>#1-token changes where BF16 favored its winner by ≥ <b>e ≈ 2.718×</b> (plus flips at ≥ 90% reference confidence).</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4. VRAM ============ -->
+<section id="vram">
+  <div class="wrap">
+    <div class="kicker reveal">04 · Worked example 2</div>
+    <h2 class="reveal">The 24 GB packing equation</h2>
+    <p class="lede reveal d1">A 3090 holds 24,576 MB of GDDR6X; <b>~24,122 MB usable</b> after driver &amp; CUDA context. Production serving also demands a <b>512 MB operational floor</b> so transient allocations never OOM-crash. Pick a profile and watch the budget close.</p>
+
+    <div class="card reveal">
+      <div class="pill-row" id="vramTabs">
+        <button class="tab" data-prof="f3">FROST3 · 17.18 GB</button>
+        <button class="tab active" data-prof="f35">FROST3.5 · 18.28 GB</button>
+        <button class="tab danger" data-prof="f4naive">FROST4 all-VRAM · 20.46 GB</button>
+        <button class="tab" data-prof="f4stream">FROST4 + streamed KV</button>
+      </div>
+      <div class="vram-bar-wrap">
+        <div class="vram-scale"><span>0</span><span>6 GB</span><span>12 GB</span><span>18 GB</span><span>24,122 MB</span></div>
+        <div class="vram-bar" id="vramBar">
+          <div class="vseg model" id="segModel">weights</div>
+          <div class="vseg kv" id="segKV">KV + buffers</div>
+          <div class="vseg other" id="segOther"></div>
+          <div class="floor-line" id="floorLine"></div>
+        </div>
+      </div>
+      <div class="vram-meta">
+        <div class="vstat"><div class="n" id="vmPeak">—</div><div class="k">peak VRAM</div></div>
+        <div class="vstat"><div class="n" id="vmFree">—</div><div class="k">free headroom</div></div>
+        <div class="vstat"><div class="n" id="vmFloor">—</div><div class="k">512 MB floor</div></div>
+        <div class="vstat"><div class="n" id="vmNote" style="font-size:13px;line-height:1.5;max-width:46ch">—</div><div class="k">verdict</div></div>
+      </div>
+    </div>
+
+    <div class="tier-cards">
+      <div class="tier reveal" style="--tier-c:#7170ff">
+        <div class="tt">Tier 1 · On GPU</div>
+        <h4>GDDR6X · ~936 GB/s</h4>
+        <p>All <b>10,240 routed experts</b> (decode never stalls on PCIe fetches), shared Q8_0 dense layers, active INT8 KV cache, the ~212 MB <b>DFlash-2</b> drafter, and CUDA graph buffers.</p>
+        <div class="bw">access pattern: sequential / hot</div>
+      </div>
+      <div class="tier reveal d1" style="--tier-c:#10b981">
+        <div class="tt">Tier 2 · Host RAM</div>
+        <h4>--ple-io ram · 0 VRAM, 0 SSD</h4>
+        <p>The shared <b>10.73 GB IQ4_NL N-gram lookup table</b> lives entirely in system memory — random row reads from RAM instead of an unbuffered-storage I/O cliff.</p>
+        <div class="bw">access pattern: random, latency-tolerant</div>
+      </div>
+      <div class="tier reveal d2" style="--tier-c:#f5a623">
+        <div class="tt">Tier 3 · Host CPU</div>
+        <h4>tundra-vision · 0 VRAM</h4>
+        <p>The ~858 MB <b>mmproj-F16</b> vision projector runs on CPU threads: <b>0 MB GPU VRAM</b> across 14 image encodes, median 1.15 s per image.</p>
+        <div class="bw">access pattern: bursty, off critical path</div>
+      </div>
+    </div>
+
+    <div class="card reveal" style="margin-top:16px">
+      <h3 class="card-title">Pinned-RAM conversation archive · --kv-archive-gb</h3>
+      <p style="margin-top:6px">Inactive KV states park in <b>cudaHostAlloc pinned host RAM</b> — strictly zero disk I/O. A 4,648-token conversation (55.0 MB INT8 KV) parks in <b>60.4 ms</b> and restores in <b>19.3 ms</b> (2.50 ms PCIe DMA + 8.5 ms draft-window rebuild). Follow-up time-to-first-token: <b>0.909 s → 0.215 s (4.2×)</b> while decoding at 265.6 tok/s.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5. SPECULATIVE ============ -->
+<section id="speculative">
+  <div class="wrap">
+    <div class="kicker reveal">05 · Breaking the bandwidth wall</div>
+    <h2 class="reveal">Speculative decoding: turning idle compute into lossless speed</h2>
+    <p class="lede reveal d1">At batch = 1, every token streams <b>~3B active weights</b> out of GDDR6X for one activation vector — memory bandwidth caps plain decode at <b>172–181 tok/s</b> while Tensor Cores sit idle. A tiny drafter proposes token blocks; the target model verifies them all in <b>one batched forward pass</b>.</p>
+
+    <div class="spec-grid">
+      <div class="spec-stage reveal" id="specStage">
+        <div class="spec-row">
+          <div class="spec-box drafter">DFlash-2 drafter<br><span style="color:var(--text4)">212 MB · q4_0</span></div>
+          <div style="color:var(--text4)">→</div>
+          <div class="spec-track" id="draftTrack" aria-label="drafted tokens"></div>
+        </div>
+        <div class="spec-row">
+          <div class="spec-box target">35B target model<br><span style="color:var(--text4)">verifies in one pass</span></div>
+          <div style="color:var(--text4)">→</div>
+          <div class="spec-track" id="verifyTrack" aria-label="verified tokens"></div>
+        </div>
+        <div class="spec-status" id="specStatus">drafting…</div>
+        <div class="tok-counter">
+          <span class="n" id="tokN">176.6</span>
+          <span class="u" id="tokU">tok/s · FROST3.5 plain decode</span>
+        </div>
+        <div class="pill-row" style="margin:6px 0 0">
+          <button class="tab active" data-spec="off">Drafting off</button>
+          <button class="tab" data-spec="on">DFlash-2 on</button>
+          <button class="tab" data-spec="f4">FROST4 · T=0.8</button>
+        </div>
+      </div>
+
+      <div class="trap-panel reveal d1">
+        <h4>The sampling trap: a 4× speed cliff hiding in one flag</h4>
+        <p style="font-size:13px;color:var(--text3);line-height:1.65">Tree verification inside a CUDA graph depends on <b style="color:var(--text2)">how</b> tokens are sampled. Greedy and pure-temperature sampling run a fused <b style="color:var(--text2)">GPU Gumbel-max</b> sampler inside the captured graph. But truncating &amp; renormalizing across a 16-branch tree silently breaks that path.</p>
+        <div class="pill-row" style="margin-top:14px">
+          <button class="tab active" data-trap="graph">T&gt;0 · top_k=0, top_p=1.0</button>
+          <button class="tab danger" data-trap="serial">top_p=0.95</button>
+        </div>
+        <div class="trap-result graph" id="trapResult">
+          graph mode · fused GPU Gumbel-max inside CUDA graph<br>
+          PASTree-16 stays 100% active
+          <span class="big">~157–167 tok/s</span>
+        </div>
+        <p style="font-size:12.5px;color:var(--text4);margin-top:12px;line-height:1.6">One casual <span class="mono">top_p = 0.95</span> drops the request into <b style="color:#ffb1b3">serial mode (τ = 1, no drafting)</b> — a 4× throughput collapse with unchanged hardware and weights. PASTree-16 trees also lift accepted tokens/step from τ = 3.10 to <b style="color:var(--text2)">τ = 3.43</b> (+10.6% greedy single-slot).</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6. CROSSOVER ============ -->
+<section id="crossover">
+  <div class="wrap">
+    <div class="kicker reveal">06 · Worked example 3</div>
+    <h2 class="reveal">The concurrency crossover: tree speculation vs. continuous batching</h2>
+    <p class="lede reveal d1">Speculative decoding accelerates <b>one</b> sequence by inventing batch work to fill idle Tensor Cores. But when 4, 8, or 16 real requests arrive at once, real tokens already fill the cores — and single-slot PASTree-16 makes requests 2–16 queue head-of-line. Measured on one 300 W 3090 (~4.36K cached prefix, 192 output tokens, greedy):</p>
+
+    <div class="xscroll reveal">
+      <table class="x-table">
+        <thead>
+          <tr><th>Mode</th><th>Min free VRAM</th><th>N=4 wall</th><th>N=8 wall</th><th>N=16 wall</th><th>TTFT p95 @N=16</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>p1 · PASTree-16</td><td>5,260 MB</td><td class="win">4.62 s</td><td>9.16 s</td><td>18.38 s</td><td class="lose">16.65 s</td></tr>
+          <tr><td>p8 · fast-prefill</td><td>1,328 MB</td><td>5.61 s</td><td class="win">7.08 s</td><td>13.89 s</td><td>8.88 s</td></tr>
+          <tr><td>p16 · fast-prefill OFF</td><td>7,334 MB</td><td>6.15 s</td><td>8.17 s</td><td>12.17 s</td><td>—</td></tr>
+          <tr><td>p16 · fast-prefill ON</td><td class="win">1,322 MB</td><td>5.62 s</td><td>7.10 s</td><td class="win">10.04 s</td><td class="win">4.27 s</td></tr>
+          <tr><td>p1 + fast-prefill</td><td class="lose">290 MB ✗</td><td>4.68 s</td><td>8.65 s</td><td>17.19 s</td><td>15.63 s</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card reveal" style="margin-top:20px">
+      <h3 class="card-title">Batch wall time · tree speculation vs. p16 + fast-prefill</h3>
+      <div class="wallchart" id="wallChart">
+        <div class="wall-row"><div class="nl">N=4</div><div class="wall-bars">
+          <div class="wbar"><div class="fill alt" style="--w:25.1%"></div><div class="lbl">PASTree-16 · 4.62 s ← wins</div></div>
+          <div class="wbar"><div class="fill" style="--w:30.5%"></div><div class="lbl">p16+fp · 5.62 s</div></div>
+        </div></div>
+        <div class="wall-row"><div class="nl">N=8</div><div class="wall-bars">
+          <div class="wbar"><div class="fill alt" style="--w:49.8%"></div><div class="lbl">PASTree-16 · 9.16 s</div></div>
+          <div class="wbar"><div class="fill" style="--w:38.6%"></div><div class="lbl">p16+fp · 7.10 s ← wins</div></div>
+        </div></div>
+        <div class="wall-row"><div class="nl">N=16</div><div class="wall-bars">
+          <div class="wbar"><div class="fill alt" style="--w:100%"></div><div class="lbl">PASTree-16 · 18.38 s</div></div>
+          <div class="wbar"><div class="fill" style="--w:54.6%"></div><div class="lbl">p16+fp · 10.04 s ← 1.83× faster</div></div>
+        </div></div>
+      </div>
+      <p class="chart-note">The crossover sits <b>between N=4 and N=8</b>. At N=16, paged batching cuts completion 1.83×, TTFT p95 3.9× (16.65 s → 4.27 s), and aggregate decode 167.2 → <b>306.1 tok/s</b> — all with 1,322 MB free VRAM.</p>
+    </div>
+
+    <div class="lesson-cards">
+      <div class="lesson reveal"><span class="num">1</span><h4>Crossover between N=4 and N=8</h4><p>At N=4, 16 draft tokens per step beat a batch of 4 real users (<b>4.62 s vs 5.62 s</b>). By N=8, batching wins — and TTFT p95 plunges from <b>7.88 s to 2.09 s</b>.</p></div>
+      <div class="lesson reveal d1"><span class="num">2</span><h4>p16 + fast-prefill dominates at N=16</h4><p>Every axis improves: wall 1.83×, TTFT p95 3.9×, decode 1.83×, delta prefill <b>1,551 → 2,581 tok/s</b> — with 1,322 MB free VRAM retained.</p></div>
+      <div class="lesson reveal d2"><span class="num">3</span><h4>The 6.0 GB workspace trap</h4><p><span class="mono">--fast-prefill</span> allocates ~<b>6.0 GB</b> runtime workspace. Stacking it on <span class="mono">--parallel 1</span> (drafter buffers loaded) leaves only <b>290 MB</b> free — below the 512 MB floor.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7. HOST ============ -->
+<section id="host">
+  <div class="wrap">
+    <div class="kicker reveal">07 · Host-side discipline</div>
+    <h2 class="reveal">Even perfect kernels can be erased by the host</h2>
+    <p class="lede reveal d1">Host thread pools and hidden storage defaults quietly erase half the gain. Two fixes: <b>explicit CPU core partitioning</b> between independent services, and <b>zero-disk-spill enforcement</b> across the whole memory hierarchy.</p>
+
+    <div class="host-grid">
+      <div class="delta-card reveal">
+        <div class="lab">Decode · two-process benchmark</div>
+        <div class="delta-flow">
+          <span class="delta-val from"><span data-count="145">0</span></span>
+          <span class="delta-arrow">→</span>
+          <span class="delta-val to"><span data-count="263">0</span> tok/s</span>
+          <span class="delta-pct">+81%</span>
+        </div>
+        <div class="lab" style="margin-top:16px">Prefill</div>
+        <div class="delta-flow">
+          <span class="delta-val from"><span data-count="1524">0</span></span>
+          <span class="delta-arrow">→</span>
+          <span class="delta-val to"><span data-count="2930">0</span> tok/s</span>
+          <span class="delta-pct">+92%</span>
+        </div>
+        <div class="lab" style="margin-top:16px">Host scheduling wait / request</div>
+        <div class="delta-flow">
+          <span class="delta-val from"><span data-count="2743">0</span> ms</span>
+          <span class="delta-arrow">→</span>
+          <span class="delta-val to">1.4 ms</span>
+        </div>
+      </div>
+
+      <div class="delta-card reveal d1">
+        <div class="lab" style="margin-bottom:6px">Explicit zero-disk-spill boundaries</div>
+        <ul class="spill-list">
+          <li><span class="chk">✓</span><span><code>--conversation-spill-mib 0</code> — lock SSD conversation spill off; engines often default to spilling up to 25% of free disk.</span></li>
+          <li><span class="chk">✓</span><span><code>--ple-io ram</code> — force the N-gram table into system RAM.</span></li>
+          <li><span class="chk">✓</span><span><code>--kv-resident</code> + <code>--kv-archive-gb</code> — overflow KV and conversation archives live strictly in pinned host memory.</span></li>
+          <li><span class="chk">✓</span><span>Run vision on CPU threads — predictable millisecond RAM latencies instead of storage stalls and flash wear.</span></li>
+        </ul>
+        <p style="font-size:12.5px;color:var(--text4);margin-top:14px;line-height:1.6">Result: the entire memory hierarchy is <b style="color:var(--text2)">deterministic from end to end</b> — zero SSD key-value spill anywhere in the stack.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>Tundra v0.3.0 · FROST / FROST3 / FROST3.5 / FROST4 · GGUF types 160–161<br>Teaching canvas · all figures from the source benchmark write-up · NVIDIA GeForce RTX 3090 (sm_86)</p>
+    <p>Qwen4-35B-A3B · 10,240 experts · ~3B active params/token<br>262,144-token context · DFlash-2 · PASTree-16</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+"use strict";
+var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- GPU die grid (82 SMs) ---------- */
+(function(){
+  var g = document.getElementById("smGrid");
+  if(!g) return;
+  var ns = "http://www.w3.org/2000/svg";
+  // 8 rows x 11 cols = 88 cells; hide last 6 to represent 82 SMs on GA102 cut
+  var cols = 11, rows = 8, w = 15, h = 12, gapX = 3, gapY = 3;
+  var x0 = (200 - (cols*w + (cols-1)*gapX))/2;
+  var y0 = (130 - (rows*h + (rows-1)*gapY))/2;
+  var count = 0;
+  for(var r=0;r<rows;r++){
+    for(var c=0;c<cols;c++){
+      if(count>=82) break;
+      var rect = document.createElementNS(ns,"rect");
+      rect.setAttribute("x", x0 + c*(w+gapX));
+      rect.setAttribute("y", y0 + r*(h+gapY));
+      rect.setAttribute("width", w);
+      rect.setAttribute("height", h);
+      rect.setAttribute("rx", 1.5);
+      rect.setAttribute("class","sm-cell" + (reduced?"":" pulse"));
+      rect.style.animationDelay = ((count*37)%3200)/1000 + "s";
+      g.appendChild(rect);
+      count++;
+    }
+  }
+})();
+
+/* ---------- weight cell grid (128 cells, 16 groups of 8) ---------- */
+(function(){
+  var grid = document.getElementById("cellGrid");
+  if(!grid) return;
+  for(var i=0;i<128;i++){
+    var cell = document.createElement("div");
+    var group = Math.floor(i/8);
+    cell.className = "wcell" + (group%2 ? " b" : "") + (i%8===0 ? " g" : "");
+    cell.style.transitionDelay = (i*6)+"ms";
+    grid.appendChild(cell);
+  }
+})();
+
+/* ---------- reveal on scroll ---------- */
+var io = new IntersectionObserver(function(entries){
+  entries.forEach(function(e){
+    if(e.isIntersecting){
+      e.target.classList.add("in");
+      // one-shot children animations
+      if(e.target.id==="cellGrid"||e.target.querySelector&&e.target.querySelector(".bytebar")) {}
+      io.unobserve(e.target);
+    }
+  });
+},{threshold:0.18});
+document.querySelectorAll(".reveal,.cellgrid,.bytebar,.chart,.wallchart,.lane").forEach(function(el){ io.observe(el); });
+
+/* ---------- counters ---------- */
+var cio = new IntersectionObserver(function(entries){
+  entries.forEach(function(e){
+    if(!e.isIntersecting) return;
+    var el = e.target, target = parseInt(el.getAttribute("data-count"),10)||0;
+    cio.unobserve(el);
+    if(reduced){ el.textContent = target.toLocaleString("en-US"); return; }
+    var t0 = null, dur = 1100;
+    function step(ts){
+      if(!t0) t0 = ts;
+      var p = Math.min((ts-t0)/dur,1);
+      var eased = 1-Math.pow(1-p,3);
+      el.textContent = Math.round(target*eased).toLocaleString("en-US");
+      if(p<1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  });
+},{threshold:0.5});
+document.querySelectorAll("[data-count]").forEach(function(el){ cio.observe(el); });
+
+/* ---------- FROST block tabs ---------- */
+(function(){
+  var bar = document.getElementById("bytebar");
+  var legend = document.getElementById("byteLegend");
+  var bpw = document.getElementById("bpwNum");
+  var total = document.getElementById("bpwTotal");
+  var note = document.getElementById("frost35Note");
+  var cells = document.querySelectorAll("#cellGrid .wcell");
+  var cfg = {
+    f3:{scale:"2 B",table:"10 B",idx:"48 B",bpw:"3.75",tot:"60 B",w:["8%","25%","67%"],cls:["bb-scale","bb-table","bb-idx"]},
+    f4:{scale:"2 B",table:"8 B",idx:"64 B",bpw:"4.625",tot:"74 B",w:["7%","20%","73%"],cls:["bb-scale","bb-table","bb-raw"]}
+  };
+  document.querySelectorAll("[data-frost]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      document.querySelectorAll("[data-frost]").forEach(function(b){b.classList.remove("active");});
+      btn.classList.add("active");
+      var c = cfg[btn.getAttribute("data-frost")];
+      var segs = bar.children;
+      for(var i=0;i<3;i++){
+        segs[i].style.setProperty("--w",c.w[i]);
+        segs[i].className = c.cls[i];
+        segs[i].textContent = (i===0?c.scale:(i===1?c.table:c.idx));
+      }
+      legend.innerHTML =
+        '<span><span class="swatch '+c.cls[0]+'"></span>'+c.scale+' FP16 scale</span>'+
+        '<span><span class="swatch '+c.cls[1]+'"></span>'+c.table+' group table</span>'+
+        '<span><span class="swatch '+c.cls[2]+'"></span>'+c.idx+' weight indices</span>';
+      bpw.textContent = c.bpw;
+      total.textContent = c.tot + " per block";
+      note.hidden = (btn.getAttribute("data-frost")!=="f3");
+      // recolor cells: FROST3 = 3-bit indices (all cells tinted), FROST4 = raw 4-bit (green-ish)
+      cells.forEach(function(cell,i){
+        var group = Math.floor(i/8);
+        var base = btn.getAttribute("data-frost")==="f4" ? "rgba(59,122,94," : "rgba(113,112,255,";
+        var a = group%2 ? 0.4 : 0.22;
+        cell.style.background = base + a + ")";
+        cell.style.borderColor = base + (a+0.12) + ")";
+      });
+    });
+  });
+  // default: show FROST3 note
+  note.hidden = false;
+})();
+
+/* ---------- fidelity chart ---------- */
+(function(){
+  var chart = document.getElementById("fidChart");
+  var noteEl = document.getElementById("fidNote");
+  if(!chart) return;
+  var data = {
+    flips:{
+      unit:"", max:305, dec:0,
+      rows:[
+        {n:"FROST4 · 20.46 GB",v:94,cls:"best",note:"9 flips at p≥0.90"},
+        {n:"UD-IQ4_XS · 19.11 GB",v:125,note:"12 at p≥0.90"},
+        {n:"FROST3.5 · 18.28 GB",v:162,note:"11 at p≥0.90"},
+        {n:"FROST3 · 17.18 GB",v:194,note:"17 at p≥0.90"},
+        {n:"IQ3_S",v:248,cls:"worst"},
+        {n:"IQ3_XXS",v:305,cls:"worst"}
+      ],
+      note:"<b>FROST4 cuts confident flips 25% vs UD-IQ4_XS</b> (94 vs 125) — calibration-aware GPTAQ + dual-bank codebooks beat conventional 4-bit recipes. FROST3.5 beats IQ3_S by <b>35%</b> and IQ3_XXS by <b>47%</b>, while its 0.83 GB smaller shard is the exact margin that unlocks the full 262K all-VRAM context."
+    },
+    cvar:{
+      unit:"", max:0.6, dec:4,
+      rows:[
+        {n:"FROST4",v:0.4259,cls:"best"},
+        {n:"UD-IQ4_XS",v:0.4761},
+        {n:"FROST3.5",v:0.4973},
+        {n:"FROST3",v:0.5535,cls:"worst"}
+      ],
+      note:"<b>CVaR 1%</b> averages TV distance across only the worst 1% of positions. FROST4 trims tail drift 0.4259 vs 0.4761 for IQ4_XS; holdout CVaR: 0.3968 vs 0.4455, with <b>zero confident flips at p≥0.90</b> on the holdout."
+    },
+    shard:{
+      unit:" GB", max:21, dec:2,
+      rows:[
+        {n:"FROST4",v:20.46},
+        {n:"UD-IQ4_XS",v:19.11},
+        {n:"FROST3.5",v:18.28,cls:"best"},
+        {n:"FROST3",v:17.18}
+      ],
+      note:"Main-shard sizes. FROST3.5 sits <b>0.83 GB below UD-IQ4_XS</b> (18.28 vs 19.11 GB) — the exact margin needed to fit a full 262,144-token all-VRAM KV cache on a 24 GB card, with 189.6 tok/s decode even after 261,888 tokens read."
+    }
+  };
+  function render(key){
+    var d = data[key];
+    chart.classList.remove("in");
+    chart.innerHTML = "";
+    d.rows.forEach(function(r){
+      var row = document.createElement("div");
+      row.className = "crow" + (r.cls?" "+r.cls:"");
+      var pct = (r.v/d.max*100);
+      var val = d.dec ? r.v.toFixed(d.dec) : r.v.toLocaleString("en-US");
+      row.innerHTML = '<div class="name">'+r.n+'</div>'+
+        '<div class="track"><div class="fill" style="--w:'+pct.toFixed(1)+'%"></div></div>'+
+        '<div class="val">'+val+(d.unit||"")+(r.note?' <small>· '+r.note+'</small>':'')+'</div>';
+      chart.appendChild(row);
+    });
+    noteEl.innerHTML = d.note;
+    // force reflow then animate
+    void chart.offsetWidth;
+    chart.classList.add("in");
+  }
+  document.querySelectorAll("[data-metric]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      document.querySelectorAll("[data-metric]").forEach(function(b){b.classList.remove("active");});
+      btn.classList.add("active");
+      render(btn.getAttribute("data-metric"));
+    });
+  });
+  render("flips");
+})();
+
+/* ---------- VRAM profiles ---------- */
+(function(){
+  var CAP = 24122;
+  var profiles = {
+    f3:{modelMB:17592,otherMB:4785,label:"weights · 17.18 GB",peak:22377,free:1745,
+        verdict:"Full 262,144-token INT8 KV at 22,377 MB peak — ~1,745 MB headroom. Even 229,376 tokens in FP16 KV fit (24,169 MB).",ok:true},
+    f35:{modelMB:18719,otherMB:4834,label:"weights · 18.28 GB",peak:23553,free:569,
+        verdict:"Full 262,144-token KV entirely on GPU at 23,553 MB peak — ~569 MB free. Still decodes 189.6 tok/s after 261,888 tokens read.",ok:true},
+    f4naive:{modelMB:20951,otherMB:3334,label:"weights · 20.46 GB",peak:24285,free:-163,over:true,
+        verdict:"Fails: 131,072-token KV all-VRAM peaks at 24,285 MB — over the 24,122 MB usable ceiling and far below the 512 MB floor (~304 MB free at best).",ok:false},
+    f4stream:{modelMB:20951,otherMB:2415,label:"weights · 20.46 GB + ~990 MB hot KV",peak:23366,free:756,
+        verdict:"Host-RAM-streamed KV (--kv-resident 65536, 512 MB reserve): all 10,240 experts stay pinned on GPU, older pages stream through 2.58 GB cudaHostAlloc RAM. Full 262K window at 195.6–226.8 tok/s.",ok:true}
+  };
+  var bar = document.getElementById("vramBar");
+  var segModel = document.getElementById("segModel");
+  var segKV = document.getElementById("segKV");
+  var segOther = document.getElementById("segOther");
+  var floorLine = document.getElementById("floorLine");
+  var elPeak = document.getElementById("vmPeak");
+  var elFree = document.getElementById("vmFree");
+  var elFloor = document.getElementById("vmFloor");
+  var elNote = document.getElementById("vmNote");
+  floorLine.style.left = "calc(100% - " + (512/CAP*100).toFixed(2) + "%)";
+  function render(key){
+    var p = profiles[key];
+    var over = !!p.over;
+    segModel.style.width = Math.min(p.modelMB/CAP,1)*100 + "%";
+    segModel.textContent = p.label;
+    segModel.className = "vseg model";
+    var kvW = Math.min((p.peak-p.modelMB)/CAP, over? (1-(p.modelMB/CAP)) : 1-p.modelMB/CAP);
+    segKV.style.width = Math.max(kvW,0)*100 + "%";
+    segKV.style.left = Math.min(p.modelMB/CAP,1)*100 + "%";
+    segKV.textContent = "KV + buffers";
+    segOther.style.width = "0%";
+    elPeak.textContent = p.peak.toLocaleString("en-US") + " MB";
+    elPeak.className = "n" + (over?" bad":"");
+    elFree.textContent = (p.free<0?"−"+Math.abs(p.free).toLocaleString("en-US"):p.free.toLocaleString("en-US")) + " MB";
+    elFree.className = "n " + (p.free>=512?"ok":"bad");
+    elFloor.textContent = p.free>=512 ? "PASS" : "FAIL";
+    elFloor.className = "n " + (p.free>=512?"ok":"bad");
+    elNote.textContent = p.verdict;
+    elNote.style.color = p.ok ? "" : "#ff8b8e";
+  }
+  document.querySelectorAll("[data-prof]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      document.querySelectorAll("[data-prof]").forEach(function(b){b.classList.remove("active");});
+      btn.classList.add("active");
+      render(btn.getAttribute("data-prof"));
+    });
+  });
+  render("f35");
+})();
+
+/* ---------- speculative decode animation ---------- */
+(function(){
+  var stage = document.getElementById("specStage");
+  if(!stage) return;
+  var draftTrack = document.getElementById("draftTrack");
+  var verifyTrack = document.getElementById("verifyTrack");
+  var statusEl = document.getElementById("specStatus");
+  var tokN = document.getElementById("tokN");
+  var tokU = document.getElementById("tokU");
+  var modes = {
+    off:{n:"176.6",u:"tok/s · FROST3.5 plain decode",up:false,drafts:0,rejects:0,msg:"memory-bandwidth bound · Tensor Cores idle"},
+    on:{n:"238.2",u:"tok/s · FROST3.5 + DFlash-2 (+35%)",up:true,drafts:5,rejects:1,msg:"verify: 1 pass · greedy output bit-for-bit identical (36 pairs / 1,920 tok)"},
+    f4:{n:"207.5",u:"tok/s · FROST4 · T=0.8 (from 172.3 plain)",up:true,drafts:4,rejects:1,msg:"sampling diversity raises draft acceptance"}
+  };
+  var current = "off", timer = null, cycle = 0;
+  function chip(text,cls){
+    var c = document.createElement("span");
+    c.className = "token-chip" + (cls?" "+cls:"");
+    c.textContent = text;
+    return c;
+  }
+  function runCycle(){
+    var m = modes[current];
+    draftTrack.innerHTML = ""; verifyTrack.innerHTML = "";
+    cycle++;
+    if(m.drafts===0){
+      statusEl.innerHTML = "<b>plain decode</b> · "+m.msg;
+      var t1 = chip("tok",""); draftTrack.appendChild(t1);
+      setTimeout(function(){ t1.classList.add("show"); },60);
+      setTimeout(function(){
+        verifyTrack.appendChild(chip("tok","accept"));
+        verifyTrack.lastChild.classList.add("show");
+        statusEl.innerHTML = "<b>1 weight stream / token</b> · "+m.msg;
+      },700);
+      return;
+    }
+    statusEl.innerHTML = "drafting "+m.drafts+" tokens with 212 MB DFlash-2…";
+    var toks = [];
+    for(var i=0;i<m.drafts;i++) toks.push(chip("t"+(i+1),""));
+    toks.forEach(function(c,i){
+      draftTrack.appendChild(c);
+      setTimeout(function(){ c.classList.add("show"); }, 120+i*130);
+    });
+    setTimeout(function(){
+      statusEl.innerHTML = "target verifies all drafts in <b>one batched pass</b> — 3B weights read once…";
+      toks.forEach(function(c,i){
+        setTimeout(function(){
+          verifyTrack.appendChild(c);
+          var isReject = (i===m.rejects-1);
+          c.classList.add("show", isReject?"reject":"accept");
+          if(verifyTrack.children.length===toks.length){
+            statusEl.innerHTML = "<b>"+(toks.length-(isReject?1:0))+"/"+toks.length+" accepted</b> · "+m.msg;
+          }
+        }, i*110);
+      });
+    }, 120+toks.length*130+350);
+  }
+  function setMode(key){
+    current = key;
+    document.querySelectorAll("[data-spec]").forEach(function(b){
+      b.classList.toggle("active", b.getAttribute("data-spec")===key);
+    });
+    var m = modes[key];
+    tokN.textContent = m.n;
+    tokN.style.color = m.up ? "#5dd48a" : "";
+    tokU.textContent = m.u;
+    tokU.className = "u" + (m.up?" up":"");
+    if(timer) clearInterval(timer);
+    runCycle();
+    if(!reduced) timer = setInterval(runCycle, 4200);
+  }
+  document.querySelectorAll("[data-spec]").forEach(function(btn){
+    btn.addEventListener("click",function(){ setMode(btn.getAttribute("data-spec")); });
+  });
+  // start when visible
+  var sio = new IntersectionObserver(function(es){
+    es.forEach(function(e){
+      if(e.isIntersecting){ setMode("off"); sio.disconnect(); }
+    });
+  },{threshold:0.3});
+  sio.observe(stage);
+})();
+
+/* ---------- sampling trap ---------- */
+(function(){
+  var res = document.getElementById("trapResult");
+  if(!res) return;
+  document.querySelectorAll("[data-trap]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      document.querySelectorAll("[data-trap]").forEach(function(b){b.classList.remove("active");});
+      btn.classList.add("active");
+      if(btn.getAttribute("data-trap")==="graph"){
+        res.className = "trap-result graph";
+        res.innerHTML = "graph mode · fused GPU Gumbel-max inside CUDA graph<br>PASTree-16 stays 100% active<span class=\"big\">~157–167 tok/s</span>";
+      }else{
+        res.className = "trap-result serial";
+        res.innerHTML = "serial mode · τ = 1, no drafting — Gumbel-max path silently broken<br>hardware &amp; weights unchanged<span class=\"big\">~41 tok/s · 4× collapse</span>";
+      }
+    });
+  });
+})();
+
+/* ---------- nav scroll spy ---------- */
+(function(){
+  var links = document.querySelectorAll("#navLinks a");
+  var secs = [];
+  links.forEach(function(a){
+    var s = document.querySelector(a.getAttribute("href"));
+    if(s) secs.push({a:a,s:s});
+  });
+  var nio = new IntersectionObserver(function(es){
+    es.forEach(function(e){
+      if(e.isIntersecting){
+        links.forEach(function(l){l.classList.remove("active");});
+        secs.forEach(function(p){ if(p.s===e.target) p.a.classList.add("active"); });
+      }
+    });
+  },{rootMargin:"-30% 0px -60% 0px"});
+  secs.forEach(function(p){ nio.observe(p.s); });
+})();
+})();
+</script>
+</body>
+</html>

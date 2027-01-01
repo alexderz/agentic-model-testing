@@ -5,7 +5,7 @@
 // zero external URLs, single sandboxed iframe contract, and JS+CSS bundle budget (<= 320 KB).
 // Usage: node site/tools/check_site.mjs   (zero dependencies)
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 
@@ -16,6 +16,7 @@ const v2Dir = join(site, 'data', 'v2');
 const DOM = await import(pathToFileURL(join(site, 'assets', 'dom.js')).href);
 const STORE = await import(pathToFileURL(join(site, 'assets', 'store.js')).href);
 const LAB = await import(pathToFileURL(join(site, 'assets', 'labyrinth.js')).href);
+const TUNDRA = await import(pathToFileURL(join(site, 'assets', 'views', 'tundra.js')).href);
 
 let failures = 0;
 const ok = (cond, msg) => {
@@ -52,6 +53,10 @@ ok(!DOM.isOrreryImgUrl('live/pagoda/t6-a/page.html') && !DOM.isOrreryImgUrl('liv
 ok(DOM.isLabyrinthUrl('live/labyrinth/t7-labyrinth-qwen4-35b-a3b-iq4xs-strata-3090-oc-r1/labyrinth.json'), 'valid labyrinth JSON path passes');
 for (const bad of ['live/labyrinth/../x/labyrinth.json', 'live/labyrinth/a/page.html', '/live/labyrinth/a/labyrinth.json', 'https://x/live/labyrinth/a/labyrinth.json', '']) {
   ok(!DOM.isLabyrinthUrl(bad), `labyrinth path rejected: ${bad || '(empty)'}`);
+}
+ok(DOM.isLiveUrl('live/tundra/neon/baseline/canvas-plain/index.html'), 'tundra canvas path accepted by live allow-list');
+for (const bad of ['live/tundra/../a/b/index.html', 'live/tundra/a/b/index.html', 'live/tundra/a/b/c/other.html', 'live/tundra/a/b/c/index.html?x=1']) {
+  ok(!DOM.isLiveUrl(bad), `tundra live path rejected: ${bad}`);
 }
 
 for (const good of [DOM.REPO_PREFIX, `${DOM.REPO_PREFIX}/`, `${DOM.REPO_PREFIX}/blob/main/docs/x.md`, `${DOM.REPO_PREFIX}#readme`]) {
@@ -112,6 +117,37 @@ ok(STORE.parseHash('#pareto').view === 'frontier', 'pareto alias redirects to fr
 ok(STORE.parseHash('#model/qwen4-35b-a3b-iq4xs-strata-3090').modelId === 'qwen4-35b-a3b-iq4xs-strata-3090', 'model drawer hash parses');
 ok(STORE.parseHash('#showcase/orrery/ergo-t5-orrery-r1').showcaseCase === 'ergo-t5-orrery-r1', 'showcase deep-link parses');
 ok(STORE.parseHash('#compare').view === 'models' && STORE.parseHash('#ab').view === 'speed' && STORE.parseHash('#test3').suiteId === 't3' && STORE.parseHash('#picks').view === 'overview', 'v1 legacy anchors redirect cleanly');
+ok(STORE.parseHash('#canvases').view === 'canvases', 'canvases hash route parses');
+
+// Tundra teaching-canvas matrix: one 9x3x3 grid, every cell resolves to a real file,
+// blind mode relabels rows only, and the view uses a grid (no dropdown selectors).
+console.log('2b. Tundra teaching-canvas matrix');
+const tundraCatalog = JSON.parse(readFileSync(join(site, 'live', 'tundra', 'catalog.json'), 'utf8'));
+const tundraSrc = readFileSync(join(site, 'assets', 'views', 'tundra.js'), 'utf8');
+ok(tundraCatalog.models.length === 9 && tundraCatalog.skills.length === 3 && tundraCatalog.prompts.length === 3, 'tundra catalog defines 9 models x 3 skills x 3 prompts');
+const tundraKeys = tundraCatalog.cells.map((c) => `${c.model}|${c.skill}|${c.prompt}`);
+ok(tundraCatalog.cells.length === 81 && new Set(tundraKeys).size === 81, 'tundra grid has exactly 81 unique cells (one canvas per cell)');
+const tundraMissingFiles = [];
+for (const c of tundraCatalog.cells) {
+  if (c.canvas) {
+    if (!DOM.isLiveUrl(c.canvas) || !existsSync(join(site, c.canvas))) tundraMissingFiles.push(c.canvas);
+  }
+  if (c.phone) {
+    if (!DOM.isFrameUrl(c.phone) || !existsSync(join(site, c.phone))) tundraMissingFiles.push(c.phone);
+  }
+  if (c.status === 'no-artifact' && (c.canvas || c.phone)) tundraMissingFiles.push(`no-artifact:${c.model}/${c.skill}/${c.prompt}`);
+  if (c.status !== 'no-artifact' && !c.canvas) tundraMissingFiles.push(`missing-canvas:${c.model}/${c.skill}/${c.prompt}`);
+}
+ok(tundraMissingFiles.length === 0, `every tundra cell resolves to an on-disk canvas and phone shot (${tundraCatalog.cells.filter((c) => c.canvas).length} canvases, ${tundraCatalog.cells.filter((c) => c.phone).length} shots)${tundraMissingFiles.length ? ': ' + tundraMissingFiles.slice(0, 3).join(', ') : ''}`);
+const publicNames = tundraCatalog.models.map((m) => m.label);
+const forbiddenName = new RegExp(['strata', 'maya', 'gsq', 'iq[1-4]', 'her' + 'mes', 'ti' + 'tan', 'sa' + 'turn', 'plu' + 'to', '3090'].join('|'), 'i');
+ok(publicNames.every((n) => !forbiddenName.test(n)), `tundra row labels are public model names only (${publicNames.join(', ')})`);
+const blindLabels = tundraCatalog.models.map((m) => TUNDRA.blindLabel(tundraCatalog, m.id));
+ok(new Set(blindLabels).size === 9 && blindLabels.every((l) => /^Model [A-I]$/.test(l)), `blind mode relabels the 9 rows Model A..I uniquely (${blindLabels.join(', ')})`);
+ok(tundraCatalog.blind_perm.length === 9 && [...tundraCatalog.blind_perm].sort((a, b) => a - b).join() === '0,1,2,3,4,5,6,7,8', 'blind permutation is a bijection');
+ok(!/<select\b|createElement\(['"]select|el\(['"]select/i.test(tundraSrc), 'tundra view uses the grid only (no model/skill/task dropdown)');
+ok(/sandbox:\s*'allow-scripts'/.test(tundraSrc) && /referrerpolicy:\s*'no-referrer'/.test(tundraSrc), 'tundra canvas iframe is sandboxed allow-scripts with no-referrer');
+ok(/setAttribute\('src',\s*'about:blank'\)/.test(tundraSrc), 'tundra canvas iframe is blanked on close');
 
 // Pareto frontier, hardware filters & strict Oh My Pi vs OpenCode non-pooling
 const pfAll = STORE.buildParetoPoints(store, { scope: 'agentic', hardware: 'all-local', harness: 'split', minSuites: 3 });
@@ -300,7 +336,8 @@ for (const tok of forbiddenSandboxTokens) {
 const assetFiles = files.filter((f) => /\.(js|css)$/.test(f) && !f.endsWith('tokens.theme.css'));
 const totalBytes = assetFiles.reduce((sum, f) => sum + statSync(f).size, 0);
 // Budget raised from 260 KB -> 320 KB for the interactive Pareto Frontier view + hardware/token filters.
-const budgetKB = 320;
+// Budget raised from 320 KB -> 380 KB for the Tundra teaching-canvas matrix view.
+const budgetKB = 380;
 ok(totalBytes <= budgetKB * 1024, `JS + CSS shipped total ${(totalBytes / 1024).toFixed(1)} KB (<= ${budgetKB} KB across ${assetFiles.length} files)`);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');

@@ -8,6 +8,7 @@ import { renderShowcasesView } from './views/showcases.js';
 import { renderModelsView } from './views/models.js';
 import { renderSuitesView } from './views/suites.js';
 import { renderSpeedView } from './views/speed.js';
+import { renderTundraView } from './views/tundra.js';
 
 const store = new SiteStore('data/v2');
 let activeView = null;
@@ -19,6 +20,7 @@ const VIEW_RENDERERS = {
   overview: renderOverviewView,
   frontier: renderFrontierView,
   showcases: renderShowcasesView,
+  canvases: renderTundraView,
   models: renderModelsView,
   suites: renderSuitesView,
   speed: renderSpeedView,

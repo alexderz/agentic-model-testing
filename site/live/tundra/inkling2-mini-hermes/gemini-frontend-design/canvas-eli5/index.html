@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Tundra Makes a Giant Brain Fit a Small GPU — Explain Like I'm 5</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#1d1b3a;
+    --ink-soft:#4a4670;
+    --paper:#fdf6ea;
+    --surface:#ffffff;
+    --teal:#0e8f86;
+    --teal-deep:#075e58;
+    --coral:#ff6b4a;
+    --sun:#ffc53d;
+    --sky:#3aa7e0;
+    --mint:#7bd88a;
+    --lavender:#b3a4ff;
+    --pink:#ff8fab;
+    --shadow:0 10px 30px rgba(29,27,58,.12);
+    --radius:22px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'Nunito',system-ui,-apple-system,'Segoe UI',sans-serif;
+    line-height:1.55;
+    overflow-x:hidden;
+  }
+  h1,h2,h3,.brand{font-family:'Baloo 2','Nunito',system-ui,sans-serif;letter-spacing:-0.02em;line-height:1.05}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 22px}
+  a{color:var(--teal-deep)}
+
+  /* header */
+  header{padding:20px 0 4px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .brand{font-size:clamp(1.4rem,3vw,1.9rem);font-weight:800;color:var(--ink);display:flex;align-items:center;gap:10px;text-decoration:none}
+  .brand .dot{width:16px;height:16px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 5px rgba(255,107,74,.18)}
+  nav{display:flex;gap:4px;flex-wrap:wrap}
+  nav a{font-weight:800;font-size:.86rem;color:var(--ink-soft);text-decoration:none;padding:6px 11px;border-radius:999px}
+  nav a:hover{background:#fff;color:var(--teal-deep)}
+
+  /* hero */
+  .hero{position:relative;padding:52px 0 34px;overflow:hidden}
+  .hero::before{content:"";position:absolute;top:-120px;right:-140px;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(255,197,61,.55),rgba(255,197,61,0) 70%);z-index:-1}
+  .hero::after{content:"";position:absolute;bottom:-180px;left:-160px;width:460px;height:460px;border-radius:50%;background:radial-gradient(circle,rgba(58,167,224,.28),rgba(58,167,224,0) 70%);z-index:-1}
+  .hero h1{font-size:clamp(2.5rem,6.4vw,4.6rem);font-weight:800;color:var(--ink)}
+  .hero h1 .hl{color:var(--teal-deep);position:relative}
+  .hero h1 .hl svg{position:absolute;left:0;bottom:-6px;width:100%;height:14px}
+  .hero p.lede{font-size:clamp(1.05rem,2vw,1.3rem);font-weight:600;color:var(--ink-soft);max-width:56ch;margin:20px 0 18px}
+  .btn{display:inline-block;background:var(--coral);color:#fff;font-weight:800;font-size:1rem;padding:13px 26px;border-radius:999px;text-decoration:none;box-shadow:0 8px 18px rgba(255,107,74,.35);transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s}
+  .btn:hover{transform:translateY(-2px);box-shadow:0 12px 22px rgba(255,107,74,.4)}
+  .fact-chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px;list-style:none}
+  .fact-chips li{background:#fff;border-radius:999px;padding:8px 16px;font-weight:800;font-size:.85rem;color:var(--ink);box-shadow:var(--shadow)}
+  .fact-chips b{color:var(--teal-deep)}
+
+  /* sections */
+  section{padding:56px 0;border-bottom:1px dashed rgba(29,27,58,.14)}
+  section:last-of-type{border-bottom:none}
+  .sec-head{max-width:62ch;margin-bottom:28px}
+  .sec-head h2{font-size:clamp(1.7rem,3.6vw,2.5rem);font-weight:800;letter-spacing:-0.02em}
+  .sec-head p{color:var(--ink-soft);font-size:1.06rem;margin-top:10px}
+  .big-num{font-family:'Baloo 2',sans-serif;font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;color:var(--coral)}
+
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  @media (max-width:760px){.grid-2{grid-template-columns:1fr}}
+  .surface{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
+
+  /* fact tiles */
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  @media (max-width:900px){.tiles{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:430px){.tiles{grid-template-columns:1fr}}
+  .tile{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:22px 20px}
+  .tile .ico{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+  .tile h3{font-size:1.15rem;font-weight:800;margin-bottom:6px}
+  .tile p{font-size:.92rem;color:var(--ink-soft)}
+  .tile strong{color:var(--ink)}
+
+  /* interactive toy panels */
+  .toy{display:flex;flex-direction:column;gap:16px}
+  .seg{display:inline-flex;background:#f0e9dc;border-radius:999px;padding:4px;gap:4px;flex-wrap:wrap}
+  .seg button{border:none;background:transparent;font-family:inherit;font-weight:800;font-size:.92rem;color:var(--ink-soft);padding:9px 18px;border-radius:999px;cursor:pointer;transition:background .16s,color .16s}
+  .seg button.on{background:var(--ink);color:#fff}
+  .seg button:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+  input[type=range]{width:100%;accent-color:var(--coral);height:34px}
+  .readout{font-family:'Baloo 2',sans-serif;font-weight:800;color:var(--teal-deep);font-size:1.3rem}
+
+  .bar-track{background:#efe7d8;border-radius:999px;height:22px;overflow:hidden;margin:8px 0 14px}
+  .bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--teal),var(--sky));width:0%;transition:width .5s cubic-bezier(.22,1,.36,1)}
+  .bar-fill.coral{background:linear-gradient(90deg,var(--coral),var(--sun))}
+  .meter-row{margin-bottom:10px}
+  .meter-row .lbl{display:flex;justify-content:space-between;font-weight:800;font-size:.9rem;margin-bottom:4px}
+  .meter-row .lbl span:last-child{color:var(--teal-deep);font-variant-numeric:tabular-nums}
+
+  .callout{background:linear-gradient(135deg,#fff9e8,#ffe8d6);border:2px solid var(--sun);border-radius:18px;padding:16px 18px;font-weight:700;font-size:.98rem}
+
+  /* speculative demo */
+  .demo-stage{background:linear-gradient(180deg,#201e42,#2c2a58);border-radius:var(--radius);padding:22px;color:#fff;overflow:hidden}
+  .tokens{display:flex;gap:8px;flex-wrap:wrap;min-height:64px;align-items:center;margin:14px 0}
+  .tok{background:#3d396b;border-radius:12px;padding:10px 14px;font-weight:800;font-size:.92rem;opacity:0;transform:translateY(12px);transition:opacity .35s,transform .35s}
+  .tok.show{opacity:1;transform:none}
+  .tok.draft{border:2px dashed var(--sun);color:var(--sun)}
+  .tok.verified{background:var(--mint);color:#12351a;border:none}
+  .tok.rejected{background:#4b3670;color:#b7a6d6;opacity:.5}
+  button.action{background:var(--sun);color:#3a2a00;border:none;font-weight:800;font-size:1rem;padding:12px 24px;border-radius:999px;cursor:pointer;transition:transform .16s}
+  button.action:hover{transform:translateY(-2px)}
+  .demo-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:.9rem;color:#d9d4f5;font-weight:700}
+
+  /* table */
+  .tbl-scroll{overflow-x:auto;border-radius:var(--radius);box-shadow:var(--shadow);background:var(--surface)}
+  table{width:100%;border-collapse:collapse;min-width:620px;font-size:.88rem}
+  th,td{padding:12px 12px;text-align:left;border-bottom:1px solid #f0e9dc;font-variant-numeric:tabular-nums}
+  th{background:var(--ink);color:#fff;font-family:'Baloo 2',sans-serif;font-size:.9rem;letter-spacing:.01em}
+  td b{color:var(--teal-deep)}
+  tr:last-child td{border-bottom:none}
+  .win{background:#e6f8ef}
+
+  /* footer */
+  footer{padding:34px 0 50px;text-align:center;color:var(--ink-soft);font-size:.85rem}
+
+  .reveal{opacity:0;transform:translateY(18px);transition:opacity .5s ease,transform .5s ease}
+  .reveal.in{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *{animation:none!important;transition:none!important}
+    .reveal{opacity:1;transform:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#top"><span class="dot"></span>Tundra</a>
+    <nav>
+      <a href="#brain">The brain</a>
+      <a href="#freeze">Freezer bits</a>
+      <a href="#vram">VRAM squeeze</a>
+      <a href="#speculate">Guess-ahead</a>
+      <a href="#batch">Many at once</a>
+    </nav>
+  </header>
+
+  <div class="hero" id="top">
+    <h1>How Tundra makes a <span class="hl">giant brain<svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 60 2 100 8 T 198 6" fill="none" stroke="#ffc53d" stroke-width="6" stroke-linecap="round"/></svg></span> fit a <span class="hl">small GPU</span></h1>
+    <p class="lede">Think of a brain with 35 billion little neurons. One kid-friendly graphics card is too small to hold it all. Tundra is the trick bag that makes it fit — like packing a suitcase full of candy into a little backpack.</p>
+    <a class="btn" href="#brain">Start the toys</a>
+    <ul class="fact-chips">
+      <li><b>35B</b> neurons (parameters)</li>
+      <li><b>10,240</b> experts, ~3B on at a time</li>
+      <li><b>24 GB</b> of GPU memory</li>
+      <li><b>220+</b> words per second</li>
+    </ul>
+  </div>
+
+  <!-- The brain -->
+  <section id="brain" class="reveal">
+    <div class="sec-head">
+      <h2>First, the cast of characters</h2>
+      <p>A big language model is like a giant brain. It answers by guessing the next word — over and over. Tundra runs it on one RTX 3090, which has four fixed limits, like a room with only a few shelves.</p>
+    </div>
+    <div class="tiles">
+      <div class="tile">
+        <div class="ico" style="background:#e7f7f5;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="3" stroke="#075e58" stroke-width="2"/><rect x="9" y="9" width="6" height="6" rx="1" fill="#0e8f86"/></svg></div>
+        <h3>Registers, the tiny notebook</h3>
+        <p>Each GPU core keeps <strong>65,536 registers</strong> — small notebooks. Anything over <strong>64 per thread</strong> spills into slow memory.</p>
+      </div>
+      <div class="tile">
+        <div class="ico" style="background:#ffe9e4;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="7" width="18" height="12" rx="2" stroke="#e0532f" stroke-width="2"/><line x1="3" y1="12" x2="21" y2="12" stroke="#e0532f" stroke-width="2"/><circle cx="7" cy="9.5" r="1.2" fill="#e0532f"/></svg></div>
+        <h3>Memory, the backpack</h3>
+        <p>Only <strong>24,122 MB</strong> of video memory is usable, and we want at least <strong>512 MB</strong> to breathe.</p>
+      </div>
+      <div class="tile">
+        <div class="ico" style="background:#fff3d6;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5" stroke="#c98a06" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>Bits, the tiny sugar cubes</h3>
+        <p>Fewer bits = smaller suitcase, but less candy in it. FROST picks the best ones per layer.</p>
+      </div>
+      <div class="tile">
+        <div class="ico" style="background:#e5f0ff;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 12h14M13 6l6 6-6 6" stroke="#2468b3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>Bandwidth, the hallway</h3>
+        <p>~936 GB/s of memory speed. One user waits for memory; many users fill the machine.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Freezer bits -->
+  <section id="freeze" class="reveal">
+    <div class="sec-head">
+      <h2>Shrinking the brain: FROST</h2>
+      <p>Scouting 10,240 tiny expert brains: FROST freezes each into a tiny bit-packed suitcase that feeds Ampere's fast INT8 lanes directly. Pick a recipe and watch what it buys you.</p>
+    </div>
+    <div class="grid-2">
+      <div class="surface toy">
+        <div class="seg" role="tablist" aria-label="Pick a FROST recipe">
+          <button class="on" data-t="FROST3" role="tab" aria-selected="true">FROST3</button>
+          <button data-t="FROST3.5" role="tab" aria-selected="false">FROST3.5</button>
+          <button data-t="FROST4" role="tab" aria-selected="false">FROST4</button>
+        </div>
+        <div>
+          <div class="readout" id="recName">FROST3 · 3.75 bits</div>
+          <div class="readout" id="recSize" style="color:var(--coral);font-size:1.1rem">17.18 GB shard · 194 flips</div>
+          <div class="bar-track"><div class="bar-fill" id="recBar"></div></div>
+        </div>
+        <p style="font-size:.94rem;color:var(--ink-soft)" id="recDesc">A tiny suitcase. It fits, but it gives away a few good words.</p>
+        <div class="callout" id="recTip">Sweet spot: FROST3.5 cuts confident flips 35% vs IQ3_S while being 0.83 GB smaller than the strong baseline.</div>
+      </div>
+      <div class="surface">
+        <h3 style="font-size:1.1rem;font-weight:800;margin-bottom:12px">Confident flips (fewer is better)</h3>
+        <div class="meter-row"><div class="lbl"><span>FROST4</span><span>94</span></div><div class="bar-track"><div class="bar-fill" data-w="30"></div></div></div>
+        <div class="meter-row"><div class="lbl"><span>UD-IQ4_XS (baseline)</span><span>125</span></div><div class="bar-track"><div class="bar-fill coral" data-w="40"></div></div></div>
+        <div class="meter-row"><div class="lbl"><span>FROST3.5</span><span>162</span></div><div class="bar-track"><div class="bar-fill" data-w="52"></div></div></div>
+        <div class="meter-row"><div class="lbl"><span>FROST3</span><span>194</span></div><div class="bar-track"><div class="bar-fill coral" data-w="62"></div></div></div>
+        <div class="meter-row"><div class="lbl"><span>IQ3_S</span><span>248</span></div><div class="bar-track"><div class="bar-fill coral" data-w="79"></div></div></div>
+        <div class="meter-row"><div class="lbl"><span>IQ3_XXS</span><span>305</span></div><div class="bar-track"><div class="bar-fill coral" data-w="97"></div></div></div>
+      </div>
+    </div>
+    <div class="callout" style="margin-top:18px">The secret trick: <strong>FROST3.5</strong> spends more bits on the <strong>down</strong> projection (the part that feeds the answer straight back) and fewer on <strong>gate</strong> and <strong>up</strong> — where mistakes hide inside the candy.</div>
+  </section>
+
+  <!-- VRAM -->
+  <section id="vram" class="reveal">
+    <div class="sec-head">
+      <h2>Squeeze it into the backpack</h2>
+      <p>24 GB is tight for a brain this big. Tundra puts each piece on the shelf that matches how often it is used. Drag the slider to see the budget.</p>
+    </div>
+    <div class="surface toy">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
+        <div class="readout">Peak VRAM use: <span id="vramVal">22,377 MB</span></div>
+        <div style="font-weight:800;color:var(--ink-soft);font-size:.9rem">of <span style="color:var(--ink)">24,122 MB</span> usable</div>
+      </div>
+      <div class="bar-track" style="height:34px"><div class="bar-fill" id="vramBar"></div></div>
+      <input type="range" id="vramSlider" min="0" max="2" step="1" value="0" aria-label="Pick a FROST profile">
+      <div style="display:flex;justify-content:space-between;font-weight:800;font-size:.78rem;color:var(--ink-soft)"><span>FROST3</span><span>FROST3.5</span><span>FROST4</span></div>
+      <div class="grid-2" style="margin-top:10px">
+        <div>
+          <h3 style="font-size:1rem;font-weight:800">GPU shelf (GDDR6X)</h3>
+          <p style="font-size:.9rem;color:var(--ink-soft);margin-top:6px" id="vramGpu">All 10,240 experts + Q8_0 dense + INT8 KV + tiny drafter — nothing waits on slow disk.</p>
+        </div>
+        <div>
+          <h3 style="font-size:1rem;font-weight:800">Host RAM + CPU shelves</h3>
+          <p style="font-size:.9rem;color:var(--ink-soft);margin-top:6px" id="vramHost">10.73 GB N-gram table in RAM, ~858 MB vision projector on CPU — zero disk spill.</p>
+        </div>
+      </div>
+      <div class="callout" id="vramNote">FROST3 fits a full 262K context at 22,377 MB, leaving ~1,745 MB to spare.</div>
+    </div>
+  </section>
+
+  <!-- Speculation -->
+  <section id="speculate" class="reveal">
+    <div class="sec-head">
+      <h2>Guess ahead so the brain is never idle</h2>
+      <p>A tiny drafter guesses the next words. The big brain checks them all in one pass. If a guess is wrong, only the tail is thrown away — like grading a whole line of answers at once.</p>
+    </div>
+    <div class="demo-stage">
+      <div class="demo-meta"><span>Drafter guesses the words</span><span id="demoCount">0 tokens</span></div>
+      <div class="tokens" id="tokenRow"></div>
+      <button class="action" id="demoBtn">Guess &amp; check</button>
+      <div class="demo-meta" style="margin-top:12px"><span id="demoStatus">Press the button to run the drafter.</span><span>Speed: <b id="demoSpeed">176.6 tok/s</b></span></div>
+    </div>
+  </section>
+
+  <!-- Batch -->
+  <section id="batch" class="reveal">
+    <div class="sec-head">
+      <h2>One kid vs many kids in the hallway</h2>
+      <p>Ghost-writing helps one user. When 8 or 16 users show up at once, the real users already fill the machine — and the wait-queue wins. Slide through the crowd size.</p>
+    </div>
+    <div class="surface toy">
+      <div class="readout">Crowd size: <span id="N_val">4</span> users</div>
+      <input type="range" id="NSlider" min="0" max="3" step="1" value="1" aria-label="Crowd size">
+      <div style="display:flex;justify-content:space-between;font-weight:800;font-size:.78rem;color:var(--ink-soft)"><span>N=1</span><span>N=4</span><span>N=8</span><span>N=16</span></div>
+      <div class="meter-row" style="margin-top:14px"><div class="lbl"><span>Ghost tree (PASTree-16) wall time</span><span id="pTree">4.62 s</span></div><div class="bar-track"><div class="bar-fill" id="pTreeBar"></div></div></div>
+      <div class="meter-row"><div class="lbl"><span>Batch queue (fast-prefill) wall time</span><span id="pBatch">5.62 s</span></div><div class="bar-track"><div class="bar-fill coral" id="pBatchBar"></div></div></div>
+      <div class="callout" id="batchNote">At 4 users, ghost-writing still wins. At 8 users the batch queue overtakes it.</div>
+    </div>
+
+    <div class="tbl-scroll" style="margin-top:22px">
+      <table>
+        <thead><tr><th>Mode</th><th>N=4 wall</th><th>N=8 wall</th><th>N=16 wall</th><th>16t p95 TTFT</th></tr></thead>
+        <tbody>
+          <tr><td>p1 ghost tree</td><td><b>4.62 s</b></td><td>9.16 s</td><td>18.38 s</td><td>16.65 s</td></tr>
+          <tr><td>p8 fast-prefill</td><td>5.61 s</td><td><b>7.08 s</b></td><td>13.89 s</td><td>8.88 s</td></tr>
+          <tr><td>p16 fast-prefill OFF</td><td>6.15 s</td><td>8.17 s</td><td>12.17 s</td><td>6.40 s</td></tr>
+          <tr class="win"><td><b>p16 fast-prefill ON</b></td><td>5.62 s</td><td>7.10 s</td><td><b>10.04 s</b></td><td><b>4.27 s</b></td></tr>
+          <tr><td>p1 ghost + prefill</td><td>4.68 s</td><td>8.65 s</td><td>17.19 s</td><td>15.63 s</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Fine print -->
+  <section class="reveal">
+    <div class="sec-head">
+      <h2>The honest fine print</h2>
+      <p>Three little traps that can quietly eat the gains.</p>
+    </div>
+    <div class="tiles">
+      <div class="tile">
+        <h3>The sampling trap</h3>
+        <p>Turn on <strong>top_k / top_p</strong> and the fast GPU guesser trips into a slow path — a <strong>4× speed loss</strong>, out of nowhere.</p>
+      </div>
+      <div class="tile">
+        <h3>The headroom floor</h3>
+        <p>Keep <strong>512 MB</strong> free. Stacking prefill workspace on one slot drops free VRAM to <strong>290 MB</strong> — a fail.</p>
+      </div>
+      <div class="tile">
+        <h3>The host hallway</h3>
+        <p>Two workers sharing cores? Partition CPU cores — one worker jumped <strong>145 → 263 tok/s</strong> and scheduling wait fell to <strong>1.4 ms</strong>.</p>
+      </div>
+      <div class="tile">
+        <h3>Zero disk spill</h3>
+        <p>Nowhere does Tundra spill to the hard drive. Every byte lives in GPU memory, pinned RAM, or CPU threads — nothing waits on storage.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>Made on a single RTX 3090 · FROST · DFlash-2 · PASTree-16 · paged batching · no disk spill</footer>
+</div>
+
+<script>
+(function(){
+  var $ = function(s){return document.querySelector(s)};
+  var $$ = function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
+
+  // reveal on scroll
+  var io = new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}})},{threshold:.12});
+  $$('.reveal').forEach(function(el){io.observe(el)});
+
+  // meter bars
+  var io2 = new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){
+    var w = e.target.dataset.w; if(w) e.target.style.width = w + '%';
+    io2.unobserve(e.target);
+  }})},{threshold:.4});
+  $$('.bar-fill[data-w]').forEach(function(el){io2.observe(el)});
+
+  // FROST recipes
+  var recipes = {
+    'FROST3':  {name:'FROST3 · 3.75 bits', size:'17.18 GB shard · 194 flips', bar:32, desc:'A tiny suitcase. It fits in the GPU, but it gives away more good words.', tip:'FROST3: 194 main flips, 0.55 worst-1% tail drift.'},
+    'FROST3.5':{name:'FROST3.5 · 4.04 bits', size:'18.28 GB shard · 162 flips', bar:54, desc:'The practical sweet spot. Fewer flips than 3-bit old-school, smaller than the strong baseline.', tip:'FROST3.5: 162 flips (35% fewer than IQ3_S), 0.83 GB smaller than UD-IQ4_XS.'},
+    'FROST4':  {name:'FROST4 · 4.625 bits', size:'20.46 GB shard · 94 flips', bar:74, desc:'The accurate one. It gives away almost no good words, but eats more backpack space.', tip:'FROST4: 94 main flips, 25% fewer than the baseline, and zero flips at high confidence on holdout.'}
+  };
+  var segBtns = $$('.seg [data-t]');
+  segBtns.forEach(function(b){
+    b.addEventListener('click', function(){
+      segBtns.forEach(function(x){x.classList.toggle('on', x===b); x.setAttribute('aria-selected', x===b ? 'true':'false')});
+      var r = recipes[b.dataset.t];
+      $('#recName').textContent = r.name;
+      $('#recSize').textContent = r.size;
+      $('#recBar').style.width = r.bar + '%';
+      $('#recDesc').textContent = r.desc;
+      $('#recTip').textContent = r.tip;
+    });
+  });
+  $('#recBar').style.width = '32%';
+
+  // VRAM slider
+  var vram = [
+    {peak:'22,377 MB', free:'~1,745 MB free headroom', note:'FROST3 fits a full 262K context at 22,377 MB peak — ~1,745 MB to spare.', gpu:'All 10,240 experts + Q8_0 dense + INT8 KV + tiny DFlash-2 drafter.', host:'10.73 GB N-gram table in pinned RAM, ~858 MB vision projector on CPU — zero disk spill.', hi:'88%'},
+    {peak:'23,553 MB', free:'~569 MB free at 261,888 tokens', note:'FROST3.5 still fits the full 262K context — but only ~569 MB to spare.', gpu:'All 10,240 experts + Q8_0 dense + INT8 KV + tiny DFlash-2 drafter.', host:'10.73 GB N-gram table in RAM, ~858 MB CPU vision — 19.6 GB host RAM in 21K workloads.', hi:'95%'},
+    {peak:'23,553 → 24,285 MB', free:'~304 MB if fully resident (fails floor)', note:'FROST4 fully resident leaves ~304 MB — less than the 512 MB safety floor. Solution: stream older KV pages to pinned RAM instead.', gpu:'All 10,240 experts stay pinned on GPU (~990 MB hot KV window).', host:'KV pages streamed to 2.58 GB cudaHostAlloc pinned RAM — zero disk.', hi:'100%'}
+  ];
+  var vSlider = $('#vramSlider');
+  function renderVram(){
+    var i = +vSlider.value; var v = vram[i];
+    $('#vramVal').textContent = v.peak;
+    $('#vramBar').style.width = v.hi;
+    $('#vramGpu').textContent = v.gpu;
+    $('#vramHost').textContent = v.host;
+    $('#vramNote').textContent = v.note;
+  }
+  vSlider.addEventListener('input', renderVram);
+  renderVram();
+
+  // speculative demo
+  var words = ['The','cat','sat','on','the','mat','today','too'];
+  var tokenRow = $('#tokenRow');
+  var demoCount = $('#demoCount');
+  var demoStatus = $('#demoStatus');
+  var demoSpeed = $('#demoSpeed');
+  var state = 0;
+  function clearRow(){tokenRow.innerHTML=''; demoCount.textContent='0 tokens';}
+  function render(i){
+    tokenRow.innerHTML='';
+    var shown = words.slice(0, i);
+    shown.forEach(function(w, idx){
+      var t = document.createElement('span');
+      t.className = 'tok' + (idx === shown.length-1 ? ' draft' : ' verified');
+      t.textContent = w;
+      tokenRow.appendChild(t);
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){ t.classList.add('show'); }); });
+    });
+    demoCount.textContent = i + ' of ' + words.length + ' tokens';
+  }
+  clearRow(); render(2);
+  $('#demoBtn').addEventListener('click', function(){
+    var next = state + 1;
+    if(next > words.length){ state = 0; clearRow(); demoStatus.textContent = 'Done! The brain checked the line once, then moved on.'; demoSpeed.textContent = '238.2 tok/s'; return; }
+    state = next;
+    render(state);
+    var last = words[next-1];
+    demoStatus.textContent = 'Checking: "' + last + '"';
+    demoSpeed.textContent = next < 4 ? '238.2 tok/s' : (next < 7 ? '238.2 tok/s' : '176.6 tok/s (no drafting)');
+    if(next === words.length){
+      setTimeout(function(){ demoStatus.textContent = 'All 8 words verified in ONE pass of the big brain.'; }, 400);
+    }
+  });
+
+  // crowd size
+  var crowd = [
+    {n:'N=1', tree:'3.5 s', batch:'3.9 s', note:'One user: ghost-writing wins.', tw:18, bw:20},
+    {n:'N=4', tree:'4.62 s', batch:'5.62 s', note:'At 4 users, the ghost still wins.', tw:24, bw:29},
+    {n:'N=8', tree:'9.16 s', batch:'7.08 s', note:'At 8 users the batch queue wins.', tw:47, bw:36},
+    {n:'N=16', tree:'18.38 s', batch:'10.04 s', note:'At 16 users the batch queue dominates: 1.83× faster, 3.9× lower TTFT.', tw:94, bw:51}
+  ];
+  var NSlider = $('#NSlider');
+  function renderCrowd(){
+    var i = +NSlider.value; var c = crowd[i];
+    $('#N_val').textContent = c.n.replace('N=','');
+    $('#pTree').textContent = c.tree;
+    $('#pBatch').textContent = c.batch;
+    $('#pTreeBar').style.width = c.tw + '%';
+    $('#pBatchBar').style.width = c.bw + '%';
+    $('#batchNote').textContent = c.note;
+  }
+  NSlider.addEventListener('input', renderCrowd);
+  renderCrowd();
+})();
+</script>
+</body>
+</html>
